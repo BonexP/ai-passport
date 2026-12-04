@@ -24,6 +24,8 @@ void app_data_bus_init(app_data_bus_t *bus, const app_data_lock_t *lock) {
     bus->data.weather.fetched_uptime_ms = -1;
     bus->data.usage.fetched_uptime_ms = -1;
     bus->data.quote.fetched_uptime_ms = -1;
+    bus->data.plan.fetched_uptime_ms = -1;
+    bus->data.balance.fetched_uptime_ms = -1;
     bus->lock = lock;
 }
 
@@ -61,6 +63,30 @@ void app_data_publish_quote(app_data_bus_t *bus, const quote_record_t *next) {
     uint16_t seq = (uint16_t)(bus->data.quote.seq + 1u);
     bus->data.quote = *next;
     bus->data.quote.seq = seq;
+    bus_unlock(bus);
+}
+
+void app_data_publish_plan(app_data_bus_t *bus, const plan_record_t *next) {
+    if (bus == NULL || next == NULL) {
+        return;
+    }
+
+    bus_lock(bus);
+    uint16_t seq = (uint16_t)(bus->data.plan.seq + 1u);
+    bus->data.plan = *next;
+    bus->data.plan.seq = seq;
+    bus_unlock(bus);
+}
+
+void app_data_publish_balance(app_data_bus_t *bus, const balance_record_t *next) {
+    if (bus == NULL || next == NULL) {
+        return;
+    }
+
+    bus_lock(bus);
+    uint16_t seq = (uint16_t)(bus->data.balance.seq + 1u);
+    bus->data.balance = *next;
+    bus->data.balance.seq = seq;
     bus_unlock(bus);
 }
 

@@ -47,6 +47,10 @@ const char *app_config_amd_key(void) {
     return NULL; // 默认无 key：用量源的门禁始终关着，不影响天气用例
 }
 
+// P6：本文件不测管控面路径，给最小替身让链接通过（两个都缺 = 源门禁关闭）。
+const char *app_config_volc_ak(void) { return NULL; }
+const char *app_config_volc_sk(void) { return NULL; }
+
 // P3 行情：本文件不测行情路径，给最小替身让链接通过。默认自选表为空，
 // 行情源门禁虽开但因映射不到代码而不会发请求。
 size_t app_config_quote_count(void) { return 0; }

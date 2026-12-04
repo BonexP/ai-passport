@@ -14,6 +14,7 @@ typedef struct {
     int         read_error_after;     // -1 = 不注入；0 = 第一次读就失败
     size_t      chunk_size;           // 0 = 一次给完
     const char *content_type;         // NULL = 服务器没发 Content-Type
+    esp_err_t   write_error;          // 非 0 时 esp_http_client_write 返回 -1
 } demo_http_client_scenario_t;
 
 // 清空场景与计数。每个用例开始时调用一次。
@@ -46,3 +47,15 @@ int demo_http_client_header_times(const char *name);
 
 // 因超出容量而没被记录的次数。
 int demo_http_client_header_overflow(void);
+
+// ---- 方法与请求体记录（P6） ----
+//
+// net_http.c 通过 config.method 与 esp_http_client_write 发出方法与请求体。
+// 桩把两者都记下来，断言"套餐调用恰好一次 POST 且体是 {}"才不会被天气链路的
+// 默认 GET 蒙混过去。
+const char *demo_http_client_method_name(void); // "GET" / "POST"
+int         demo_http_client_open_write_len(void);
+int         demo_http_client_write_calls(void);
+const char *demo_http_client_request_body(void); // 已发送的请求体（不保证 JSON 合法）
+size_t      demo_http_client_request_body_len(void);
+int         demo_http_client_body_overflow(void);

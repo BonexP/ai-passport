@@ -9,8 +9,10 @@
 编译期 key、用量解析与显示逻辑已实现并有主机测试；多数据源 worker 与页面本体也已实现，只剩上板实测。
 用量记录只活在本轮
 会话的 RAM 里：不写 NVS 快照，因为额度在北京时间 0 点归零，隔夜的副本不是"旧"而是"错"。
-实施顺序排在 P3 之前。
-调研日期：2026-10-27，对应上游 `main` 提交 `006c227`。AMD Radeon Cloud API 调研：2026-11-10，对应文档最后更新 2026-11-03。
+实施顺序排在 P3 之前。P6（火山引擎 AgentPlan 与账户余额页，见 §4.6）已实现：
+两套 API 契约于 2026-12-03 依据官方文档完成调研，P6.1 至 P6.6 已合入 `feature/my-custom`，
+有主机测试且有通过的固件构建，只剩 P6.7 的上板实测。
+调研日期：2026-10-27，对应上游 `main` 提交 `006c227`。AMD Radeon Cloud API 调研：2026-11-10，对应文档最后更新 2026-11-03。火山引擎管控面与计费 API 调研：2026-12-03，对应文档同日读取。
 
 结论先行：功能集在不依赖任何外部辅助服务的前提下可行。唯一的硬约束是内存——本板
 无 PSRAM，所有功能争抢约 320 KB 内部 SRAM。这个约束决定的是实施顺序和并发方式，
@@ -168,7 +170,7 @@
 | 每日周期是北京时间的自然日；`daily_reset_at` 带 `+08:00` 偏移给出准确时刻 | 从 `daily_reset_at` 里截出钟点显示。倒计时需要"带偏移的 ISO-8601 → epoch"的日期运算，而重置永远是 00:00，不值得 |
 | `401` 同时覆盖"没带请求头"和"key 被拒"，`429` 带 `Retry-After`，`502`/`503` 是暂时性故障，错误体还有两种信封（`error` 或 `detail`） | 页面要把"key 被拒""被限流""服务不可用"分开说。这三者的区分就是"卡片为什么是空的"的完整答案，一个笼统的失败码承载不了 |
 | `include_recent` 默认 `false` | 不传这个参数。`recent` 是报文里唯一没有上界的一段，屏幕也放不下请求级明细 |
-| 报文大小：文档示例实测压缩后约 0.6 KB、带缩进约 0.8 KB（含 `by_model`） | 现有 4 KB 共享缓冲余量很宽。截断按解析失败处理并单独提示，绝不显示半份数字 |
+| 报文大小：文档示例实测压缩后约 0.6 KB、带缩进约 0.8 KB（含 `by_model`） | 共享报文缓冲余量很宽。2026-11-19 实测在线报文体 4.3 KB 后，缓冲已从 4 KB 提升到 8 KB（提交 `46eb0c9`）。截断按解析失败处理并单独提示，绝不显示半份数字 |
 
 决策：每次取数只发一条带认证的 GET，用现有字段提取器解析成 `app_data` 总线上的第二条记录，
 渲染成产品页环里新的一页：状态 → 天气 → 用量 → 状态。这条记录只活在本轮会话的 RAM 里，
@@ -243,9 +245,140 @@ v1 的非目标（为了这一段可评审）：
 未配置 key、key 被拒（401/403）、被限流（429）、服务不可用（5xx 或传输层）、响应被截断。
 `usage_view_state()` 及其转移表有主机测试；只有屏幕上的字形要等上板实测才谈得上验证。
 
-**内存代价。** 不新增任务、不新增栈、不新增缓冲：同一个 worker、同一块 4 KB 报文缓冲、
-同一时刻一条 TLS 会话、取数严格串行。新增的只有总线上一条 `usage_state_t`（约 72 字节）
-与页面自己的 LVGL 对象。heap 水位照例随 P5 的上板实测记录。
+**内存代价。** 不新增任务、不新增栈、不新增缓冲：同一个 worker、同一块与其他数据源共用的
+8 KB 报文缓冲、同一时刻一条 TLS 会话、取数严格串行。新增的只有总线上一条 `usage_state_t`
+（约 72 字节）与页面自己的 LVGL 对象。heap 水位照例随 P5 的上板实测记录。
+
+### 4.6 火山引擎 AgentPlan 额度与账户余额：可行，两次签名请求
+
+目标：一个产品页，同时显示开发者自己订阅的 AgentPlan 额度快照和该火山引擎账户当前的可用余额。
+这两个事实都在火山引擎**管控面**，不在设备目前已经对接的数据面。
+
+下面第一段事实于 2026-12-03 从官方 API 文档与公开的 ARK API Catalog 读出，链接见 §10。
+上板准备期间（同日）对每个端点各发起了一次只读的带认证调用，与公开字段表的差异就地记录：
+`Quota`/`Used` 实际以 JSON 数字到达（最多四位小数），而字段表称其为字符串；`PlanType`
+实际为小写；`Currency` 实际存在且值为 `CNY`。本文不记录任何凭据或账户数字。
+
+| 事实 | 对设计的影响 |
+| --- | --- |
+| 套餐额度：`POST https://ark.cn-beijing.volcengineapi.com/?Action=GetAFPUsage&Version=2024-01-01`，请求体为空 JSON `{}` | 一个没有任何参数的请求：订阅由凭据本身确定，设备无法查到别的账户的套餐 |
+| 余额：`GET https://billing.volcengineapi.com/?Action=QueryBalanceAcct&Version=2022-01-01`，无参数 | 第二个请求打往另一台主机、另一个服务。两者在现有传输层支持"方法 + 请求体"之后都能承载 |
+| 两个 API 都要求火山引擎 V4 HMAC-SHA256 签名（AK/SK 对）。ARK API Key 是数据面凭据，其 `Authorization: Bearer` 形态不被管控面接受 | 一套凭据同时覆盖两个数据源；AMD 的 `rc-` key 链路保持不动，也不会拿模型用的 ARK key 去查账户数据 |
+| 套餐响应：`Result.PlanType`（`Small`/`Medium`/`Large`/`Max`，实测为小写），以及 `AFPFiveHour`、`AFPDaily`、`AFPWeekly`、`AFPMonthly` 四个窗口，每个窗口含 `Quota`、`Used`（公开字段表写十进制字符串，实测为最多四位小数的 JSON 数字）和 `SubscribeTime`、`ResetTime`（epoch 毫秒） | 字段位于 `Result.<窗口>.<字段>`，在现有提取器的深度与路径上限之内；没有数组要下降，`json_field` 足够。解析器同时接受两种形态并四舍五入到 1e-2 AFP，因此"文档与线上不一致"不会把页面变成空卡片 |
+| 余额响应：`Result` 含 `AccountID`、`AvailableBalance`、`CashBalance`、`CreditLimit`、`FreezeAmount`、`ArrearsBalance`，金额都是两位小数的字符串；`AvailableBalance = CashBalance + CreditLimit - FreezeAmount - ArrearsBalance`，可用余额为负表示欠费 | 金额解析为定点"分"，全程不出现浮点。页面可以分别给出可用余额与欠费金额，而不是糊成一个数 |
+| `Currency` 出现在 API 元数据契约里，但不在公开的响应字段表里；实测存在且值为 `"CNY"` | 按可选处理，存在时以响应值为准，否则页面标 `CNY`。字段缺失时随手编一个货币符号会直接说错钱数 |
+| 签名：对方法、URI、规范查询串、已签名头（`host`、`x-date`，有请求体时还有 `x-content-sha256`）和 `HexEncode(SHA256(body))` 组成规范请求；再用 HMAC-SHA256 依次对日期、区域、服务与 `request` 链式派生；最终头为 `Authorization: HMAC-SHA256 Credential=<AK>/<YYYYMMDD>/cn-beijing/<service>/request, SignedHeaders=..., Signature=...` | 固件自己实现该算法：每个请求约 5 次 HMAC-SHA256 加 2 次 SHA-256，mbedTLS 都具备，在 160 MHz 下开销可忽略 |
+| `X-Date` 取当前 UTC 秒，签名默认有效期 900 秒 | SNTP 本来就是 TLS 的硬前置。时钟偏离该窗口会以 `InvalidTimestamp` 失败，这个状态必须与"凭据被拒"分开 |
+| 错误以 HTTP 4xx/5xx **带 JSON 响应体**返回：`ResponseMetadata.Error.Code` 可能为 `InvalidAccessKey`、`SignatureDoesNotMatch`、`InvalidTimestamp`、`ResourceNotFound.Plan`（没有个人 AgentPlan）、`OperationDenied.CheckAllowActionKey`、`FlowLimitExceeded`、`ServiceUnavailableTemp`、`InternalError` | 与 AMD 链路不同：非 2xx 时也要看响应体，否则"未订阅"与"key 被拒"会被同一句"响应异常"吞掉，而它们是"卡片为什么空着"的两个不同答案 |
+| 报文大小：`GetAFPUsage` 约 585 字节，`QueryBalanceAcct` 约 330 字节 | 都装得进 8 KB 共享报文缓冲。每轮两次取数串行执行，同一时刻仍只有一条 TLS 会话 |
+| 订阅状态：`POST /?Action=GetPersonalPlan&Version=2024-01-01`，请求体 `{"Plan":"AgentPlan"}`，返回 `Status` 与 `EndTime` | v1 不做：用量响应里的 `PlanType` 已足够给套餐命名，而订阅到期不是这一页要回答的问题 |
+
+决策：在页环上新增一页（`PAGE_VOLC`），由两个新的 worker 数据源驱动，每个数据源对应一次管控面
+调用；显示逻辑放在纯 view 模块里并按用量页的同一套方式做主机测试。两个数据源共用签名模块与
+错误信封解析器。
+
+实施状态（2026-12-03）：`volc_sign` 用纯 C 实现 SHA-256、HMAC-SHA256 与 V4 规范请求/签名，
+其主机测试复现官方 GET 样例的规范请求哈希，并对两个调用比对独立实现算出的期望签名；
+`volc_source` 负责两个已签名调用、严格定点解析（AFP 1e-2、金额"分"）与
+`ResponseMetadata.Error.Code` 映射；`net_worker` 每轮最多取两个新源之一，各自调度与退避，
+缺凭据时不开 socket；`page_volc` 与 `volc_view` 在五页页环上渲染两张卡片。仓库静态门禁与
+ESP-IDF 固件构建均通过。
+
+上板实测（P6.7，2026-12-03，参考设备 + 开启 REPL 的诊断构建）：两个端点均认证成功并返回
+200，两条 TLS 证书链都通过校验，`Authorization` 被服务端接受，设备侧格式化出的数值与主机
+解析同一报文的结果一致（`Agent Plan - Small`、三行窗口、重置钟点与 `CNY` 余额行）。已签名
+请求头装不进默认 512 字节的请求头缓冲：esp_http_client 会分块续写、请求仍然成功，但每次
+签名调用都会打 `HTTP_HEADER: Buffer length is small to fit all the headers`，因此 `net_http`
+的请求缓冲改为 1024 字节。两次取数稳定后，诊断构建报告空闲 57,960 字节、最大内部块
+43,008 字节、最小水位 10,320 字节（含 REPL 自身开销）。仍需人工确认：屏幕排版、数字与火山
+控制台的一致性、以及各失败态画面；每个账户是否都返回 `Currency` 仍只是观察项。
+
+**凭据与最小权限。** AK/SK 对比 AMD 用量 key 的权力大得多，因此凭据必须来自只读 IAM 子账号，
+绝不用主账号；拓扑仍按 §5 保持纯设备侧：
+
+- `APP_CONFIG_VOLC_AK` 与 `APP_CONFIG_VOLC_SK` 放在 git 忽略的 `main/app_config.local.h` 中，
+  与 `APP_CONFIG_AMD_KEY` 完全同一处理。`main/app_config.h` 只声明两个返回 `const char *`
+  的访问器（段落缺失时返回 NULL），`main/app_config.c` 仍是唯一包含本地头文件的翻译单元。
+- 开机自检只接受"两个都存在且格式合法"或"两个都缺失"；只有一个算非法构建，因为半个凭据
+  签不了任何东西，只会产生一个误导性的失败。
+- CI 构建不带凭据。此时页面显示 `Not configured` 且不开 socket——与 §9 第 12 条记录的
+  "构建形态"规则一致。
+- AK/SK 以明文进入 `.rodata`，可从 flash dump 中提取。这不是安全边界：它保证的是秘密不进 git，
+  而不是秘密不在设备上。限制损害的是最小权限与轮换，代码和 UI 都不得暗示固件能保护凭据。
+- AK 带 `AKLT` 前缀，所以 `tools/check_repo.py` 增加一条 `AKLT` 秘密模式。SK 没有稳定形态、
+  无法用模式匹配；仓库里的模板只保留占位符。
+- 秘密只出现在 `Authorization` 头里。任何日志都不打印请求头、规范请求或签名，`net_http`
+  继续保持"不打日志"的性质。
+- 轮换凭据就是重新构建并重新烧录，与 §9 第 11 条对 AMD key 的答案相同。
+
+**网络层要改什么。** 管控面是本项目第一个需要"方法 + 请求体"的调用方，而且它的错误含义在
+响应体里：
+
+1. `net_http_request_t` 增加方法与请求体。`net_http_get_ex()` 仍以"GET + 空请求体"为默认，
+   天气、用量、行情三条既有链路及其测试原样不动；套餐调用发 POST `{}`，余额调用仍是 GET。
+2. `net_worker` 增加 `NET_SOURCE_PLAN` 与 `NET_SOURCE_BALANCE`。两者与 P5 的每个数据源一样，
+   各有自己的调度、可见性与刷新标志，且每轮循环最多只取一个源。
+3. 凭据缺失的数据源不开 socket，直接发布自己的"未配置"状态，因此 CI 构建显示的是构建形态，
+   而不是网络故障。
+4. 非 2xx 时先解析 `ResponseMetadata.Error.Code` 再上报传输结果，因为同一个 4xx 背后的
+   用户可见结局并不相同。
+
+**不做持久化。** 套餐窗口在服务端重置，余额在账户上任何服务被使用时都会变动，所以 23:59 取到
+的记录到第二天早上不是"旧"而是"错"——与 §9 第 13 条对 AMD 额度的推理完全一致。两条记录都只
+活在本次会话的 `app_data` 总线上；重启后显示状态卡片，直到第一次响应返回。
+
+**显示。** 240×320 竖屏，沿用现有产品外壳，不引入新的视觉语言：
+
+| 行 | 内容 | 数据来源字段 |
+| --- | --- | --- |
+| 顶部 | `AI PASSPORT`、电量 | 现有 `ui_product_header` |
+| 标题 | `Volcengine` | 静态 |
+| 套餐卡片 | `Agent Plan - Large` | `Result.PlanType` |
+| 套餐行 1 | `5h 12.5 / 50.0 AFP`、2 px 已用/上限条、`reset 18:00` | `AFPFiveHour.Used`、`.Quota`、`.ResetTime` |
+| 套餐行 2 | `Week 150.0 / 500.0` | `AFPWeekly.*` |
+| 套餐行 3 | `Month 850.5 / 2000.0` | `AFPMonthly.*` |
+| 余额卡片 | `Balance 77.01`，单位 `CNY` | `Result.AvailableBalance` |
+| 余额明细 | `Cash 83.01  Arrears 0.00` | `Result.CashBalance`、`Result.ArrearsBalance` |
+| 页脚 | `OK refresh   UP/DOWN page` | 沿用现有约定 |
+
+额度以 1e-2 AFP 的定点整数存储，解析器之后不再有浮点；金额同样以"分"存储。重置钟点用
+`ResetTime` 的 epoch 毫秒加上 `cn-beijing` 管控面固定的 +08:00 偏移，由一个纯函数、有主机测试地
+格式化成 `HH:MM`；周/月窗口的重置日期不显示——为它做日历格式化换不来这一页支持的任何决策。
+`AFPDaily` 解析但不显示：它只对一部分模型类别生效，在服务端返回 `0` 的账户上会读成一个假的零。
+
+**失败时显示什么。** 两个数据源各自失败，互不擦除对方的数字：
+
+| 情形 | 响应映射 | 页面文案 |
+| --- | --- | --- |
+| 构建里没有凭据 | 不发请求、不开 socket | `Not configured` |
+| `InvalidAccessKey`、`SignatureDoesNotMatch`、HTTP 401 | 凭据被拒 | `Key rejected` |
+| `InvalidTimestamp`、HTTP 400 | 时钟超出签名窗口 | `Check clock` |
+| `ResourceNotFound.Plan`、HTTP 404 | 账户没有个人 AgentPlan | `No Agent Plan` |
+| `OperationDenied.CheckAllowActionKey`、HTTP 403 | 该凭据无权调用此动作 | `Not allowed` |
+| `FlowLimitExceeded`、HTTP 429 | 被限流 | `Rate limited` |
+| `ServiceUnavailableTemp`、HTTP 5xx、超时、TLS 或传输层失败 | 暂时性失败 | `Unavailable` |
+| 报文超缓冲或无法解析 | 截断或坏报文 | `Bad response` |
+
+一次成功响应会把最后一次好数字留在屏幕上，只更新状态行，与用量页完全一致。映射表是带主机测试
+的纯函数；只有屏幕上的字形要等上板实测。
+
+**节奏。** 沿用其他数据源已在用的 10 分钟间隔与 30 秒至 5 分钟的退避，不变；且只在页面可见时取数。
+单击 OK 让 worker 刷新两个数据源。套餐额度与余额只在账户被别处使用时才变动，所以十分钟是"监控"
+的节奏而不是"计量"的节奏；这两个读动作的限流上限未见公开（见 §9 第 17 条）。
+
+**内存代价。** 不新增任务、不新增栈、不新增缓冲。签名链路给 worker 栈增加几百字节，用于规范请求
+与链式 HMAC 上下文；两条记录给 `app_data` 总线增加约 200 字节，页面再加上自己的 LVGL 对象。
+TLS 峰值与 4 秒停止预算都不变，因为两次调用共用同一个 worker 与同一块报文缓冲。
+
+**v1 明确不做**，以便这一片可评审：
+
+- 不在设备上购买、续费、分配席位或轮换凭据。这一页只读，什么都不"执行"。
+- 不做团队 AgentPlan：`GetSeatAFPUsage` 需要一个 `SeatID`，而设备无法从公开 API 发现它
+  （见 §9 第 16 条）。
+- 不做 Coding Plan：它的个人版用量线协议未公开，CLI 的投影不构成契约证据。这一片把 404 当作
+  `No Agent Plan` 处理，而不是猜。
+- 不做按模型用量明细、不做账单/发票历史、不做告警阈值。
+- 本期不做设备端凭据编辑。NVS 加配网页字段仍是一个后续选项，届时按 Wi-Fi 口令的同一套规则处理。
 
 ## 5. 架构：纯设备侧
 
@@ -308,9 +441,15 @@ NimBLE 栈需约 58 KB，音频 + Wi-Fi + HTTP + UI 组合稳态约 33 KB，音�
 | P3 | 股票页：8 行行情 + 有主机测试的轮询调度 | 交易时段数据正确 |
 | P4 | 打磨：中文字体、睡眠策略、电量读数、离线队列 | 过夜续航实测 |
 | P5 | AMD Radeon Cloud 用量页：请求头注入、编译期 key、用量解析与格式化、多数据源 worker、页环第三页 | 数字与控制台 Credits & Usage 一致；key 缺失或被拒时说清楚原因，而不是给一张空卡片；主机测试覆盖解析、格式化、显示状态与按源调度 |
+| P6 | 火山引擎管控面页：V4 请求签名模块、只读子账号凭据、AgentPlan 额度与账户余额数据源、页环新增一页 | 套餐各窗口与可用余额与火山引擎控制台一致；凭据缺失/被拒、账户未订阅、时钟偏移各自说清楚原因；主机测试覆盖签名、解析、显示状态与按源调度 |
 
 P5 是在上面几期排定之后追加的，编号因此不在实施顺序上。它排在 P3 之前：两者都需要同一套
 多数据源拆分，而 P5 更小，先用一个端点把这次重构验证一遍，行情页再踩上去。
+
+P6 于 2026-12-03 追加，排在 P5 之后、P4 之前。它复用 P5 引入的多数据源拆分，并加入本规划里
+唯一一项新的传输能力：带方法与请求体的签名请求。它排在 P4 之前，因为不需要字体、不需要睡眠
+策略、也不需要新素材：一页，加上两次很小的签名请求。P6.1 至 P6.6 已实现并有主机测试，
+P6.7 仍待上板实测。
 
 每期在独立主题分支开发，合并进长期集成分支。交付报告遵循上游四段格式：
 Build、Host tests、Device tests、Unverified。
@@ -346,6 +485,22 @@ Build、Host tests、Device tests、Unverified。
     副本报的是一个已经不存在的余额，而用户会照着这个数字行动。取消它还顺带删掉一套版本化
     布局、一层通用 blob 存取，以及只为"决定何时藏起这份副本"而存在的跨天运算。天气继续保留
     快照：它填的是唤醒到首次取数之间的空档，会标 `Offline - saved`，而前一晚的温度仍然大致成立。
+14. ~~P6 范围~~ 2026-12-03 已定：只做 AgentPlan 额度快照与账户可用余额。按模型明细、套餐到期、
+    团队席位、购买与 Coding Plan 均不在范围内；§4.6 逐条记录了排除理由。
+15. ~~P6 凭据模型~~ 2026-12-03 已定：只读 IAM 子账号的 AK/SK 对，放在
+    `main/app_config.local.h`，两个宏要么都在、要么都不在，与 AMD key 完全同一处理。
+    NVS 存储与配网页字段评估过但推迟；重新构建并重新烧录是接受的轮换方式，与第 11 条对
+    AMD key 的记录一致。
+16. 子账号调用 `GetAFPUsage` 与 `QueryBalanceAcct` 需要哪些 IAM 动作标识，公开文档没有写明；
+    团队 AgentPlan 还需要一个任何公开 API 都不返回的 `SeatID`。这两件事都是建子账号之前的
+    控制台操作，不阻塞固件——固件只对拿到的凭据签名，并把 403 或 404 当作自己的状态上报。
+17. 两个管控面读动作的限流上限未见公开。10 分钟一次的节奏比任何公开的 OpenAPI 限额低几个
+    数量级，所以这条待决改的是文档措辞而不是行为，与第 9 条同理。
+18. ~~`Currency`~~ 2026-12-03 已定：公开的余额响应字段表里没有它，但实测响应带 `"CNY"`。
+    页面保留 `CNY` 作为默认，响应带了值就以它为准；是否每个账户都会返回，仍留作上板实测项。
+19. 五小时额度窗口是从该窗口内第一次请求起算五小时后刷新，而不是按整点，所以 `ResetTime`
+    是屏幕上那个钟点的唯一诚实来源。上板实测核对渲染出的时间与控制台一致；做倒计时会暗示
+    账户并不存在的固定刷新规则。
 
 ## 10. 证据索引
 
@@ -357,6 +512,15 @@ Build、Host tests、Device tests、Unverified。
 - SoftAP 资源预算：`docs/reference/phoenixzhc/softap-provisioning-and-resource-budget.md`
 - 依赖清单：`components/bsp/idf_component.yml`
 - Fork 工作流：`docs/fork-guide.md`
+- 火山引擎 ARK 管控面与计费 API，2026-12-03 读：
+  `https://docs.volcengine.com/docs/zh/ark/get-afp-usage-api.md`（GetAFPUsage 请求、窗口与字段）、
+  `.../ark/get-personal-plan-api.md`（GetPersonalPlan 的状态与到期）、
+  `.../ark/base-url-and-authentication.md`（管控面仅支持 Access Key 鉴权）、
+  `https://docs.volcengine.com/docs/zh/billing-center/query-balance-acct-query-user-account-balance-information.md`
+  （QueryBalanceAcct 字段与余额公式），以及
+  `https://docs.volcengine.com/docs/zh/api-signature-call-guide/signature-method.md`
+  （V4 规范请求与链式 HMAC-SHA256 步骤）。公开的 ARK API Catalog 见
+  `https://arkdocs.tos-cn-beijing.volces.com/api-schema/index.json`。
 - AMD Radeon Cloud API，2026-11-10 读，文档最后更新 2026-11-03：
   `https://amd-aim.github.io/radeon-cloud-docs/api/usage/`（端点、字段、points 与 USD 之别）、
   `.../api/overview/`（base URL、网关前缀、仅中国站）、`.../api/rate-limits/`（每 key 与每账户

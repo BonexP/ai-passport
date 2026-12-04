@@ -70,6 +70,37 @@ bool app_config_amd_key_valid(const char *key) {
     return printable_ascii(key);
 }
 
+volc_credential_state_t app_config_volc_credentials_state(const char *ak, const char *sk) {
+    if (ak == NULL && sk == NULL) {
+        return VOLC_CREDENTIAL_ABSENT;
+    }
+
+    // 只配一个不是"没配"，是本地头文件写错了；把它和 ABSENT 分开报，才不会把
+    // "功能为什么不可用"指向错误的方向。
+    if (ak == NULL || sk == NULL) {
+        return VOLC_CREDENTIAL_INVALID;
+    }
+
+    size_t ak_len = bounded_strlen(ak, APP_CONFIG_VOLC_AK_MAX);
+    size_t sk_len = bounded_strlen(sk, APP_CONFIG_VOLC_SK_MAX);
+
+    // 定义了空串说明作者以为配过了，所以判非法而不是退回 ABSENT：访问器原样
+    // 返回空串，自检负责指出"这一半等于没填"。
+    if (ak_len == 0 || ak_len >= APP_CONFIG_VOLC_AK_MAX) {
+        return VOLC_CREDENTIAL_INVALID;
+    }
+    if (sk_len == 0 || sk_len >= APP_CONFIG_VOLC_SK_MAX) {
+        return VOLC_CREDENTIAL_INVALID;
+    }
+
+    // 与 AMD key 相同的 ASCII 门槛：不可打印的字节几乎一定是粘贴事故，而且这样
+    // 的串拼进 Authorization 头只会得到 SignatureDoesNotMatch。
+    if (!printable_ascii(ak) || !printable_ascii(sk)) {
+        return VOLC_CREDENTIAL_INVALID;
+    }
+    return VOLC_CREDENTIAL_PRESENT;
+}
+
 size_t app_config_check(const app_config_wifi_t *wifi, size_t wifi_count,
                         const app_config_quote_t *quotes, size_t quote_count,
                         app_config_issue_t *issues, size_t cap) {
@@ -162,6 +193,8 @@ const char *app_config_issue_text(app_config_issue_code_t code) {
     case APP_CONFIG_ISSUE_QUOTE_DUPLICATE:return "duplicate quote symbol";
     case APP_CONFIG_ISSUE_QUOTE_OVERFLOW: return "more quote symbols than the screen holds";
     case APP_CONFIG_ISSUE_AMD_KEY_INVALID: return "amd key is empty or not printable ascii";
+    case APP_CONFIG_ISSUE_VOLC_CREDENTIALS:
+        return "volcengine ak/sk must both be set to printable ascii or both be absent";
     }
     return "unknown";
 }

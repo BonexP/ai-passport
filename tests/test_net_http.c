@@ -584,6 +584,177 @@ static void test_ex_caller_user_agent_replaces_default(void) {
     assert(demo_http_client_header_overflow() == 0);
 }
 
+
+// ---- P6：方法与请求体 ----
+//
+// 管控面是第一个需要 POST + 请求体的调用方。桩记录方法与已发送的字节，因此
+// "套餐调用恰好一次 POST、请求体就是 {}" 可以被逐字节断言，而不是靠抓包。
+
+static void test_default_request_is_get_with_no_body(void) {
+    demo_http_client_reset();
+    set_scenario(200, "{}", 2);
+
+    char body[8];
+    size_t len = 0;
+    const net_http_request_t req = {
+        .url = "https://example.test/weather",
+        .headers = NULL,
+        .header_count = 0,
+        .body = body,
+        .body_cap = sizeof body,
+        .body_len = &len,
+        .status_out = NULL,
+        .timeout_ms = 1000,
+    };
+    assert(net_http_get_ex(&req) == HTTP_RESULT_OK);
+    assert(strcmp(demo_http_client_method_name(), "GET") == 0);
+    assert(demo_http_client_open_write_len() == 0);
+    assert(demo_http_client_write_calls() == 0);
+    assert(demo_http_client_request_body_len() == 0);
+    assert(demo_http_client_body_overflow() == 0);
+}
+
+// 既有薄包装（天气链路）也必须仍是 GET：新增字段不能改变旧行为。
+static void test_thin_wrapper_stays_get(void) {
+    demo_http_client_reset();
+    set_scenario(200, "x", 1);
+
+    char body[8];
+    assert(net_http_get("https://example.test/weather", body, sizeof body, NULL, 1000) ==
+           HTTP_RESULT_OK);
+    assert(strcmp(demo_http_client_method_name(), "GET") == 0);
+    assert(demo_http_client_write_calls() == 0);
+}
+
+static void test_post_sends_the_exact_body(void) {
+    demo_http_client_reset();
+    set_scenario(200, "{}", 2);
+
+    char body[32];
+    size_t len = 0;
+    int status = 0;
+    const net_http_request_t req = {
+        .url = "https://ark.example.test/?Action=GetAFPUsage&Version=2024-01-01",
+        .headers = NULL,
+        .header_count = 0,
+        .method = "POST",
+        .req_body = "{}",
+        .req_body_len = 2,
+        .body = body,
+        .body_cap = sizeof body,
+        .body_len = &len,
+        .status_out = &status,
+        .timeout_ms = 1000,
+    };
+    assert(net_http_get_ex(&req) == HTTP_RESULT_OK);
+    assert(strcmp(demo_http_client_method_name(), "POST") == 0);
+    assert(demo_http_client_open_write_len() == 2);
+    assert(demo_http_client_write_calls() == 1);
+    assert(demo_http_client_request_body_len() == 2);
+    assert(strcmp(demo_http_client_request_body(), "{}") == 0);
+    assert(status == 200);
+}
+
+// 版本号/环境参数常带 JSON 体里的引号与逗号：桩必须原样记录，不能被当成 C 串截断。
+static void test_post_body_is_copied_byte_for_byte(void) {
+    static const char REQUEST[] = "{\"plan\":\"AgentPlan\"}";
+    demo_http_client_reset();
+    set_scenario(200, "{}", 2);
+
+    char body[8];
+    const net_http_request_t req = {
+        .url = "https://billing.example.test/",
+        .headers = NULL,
+        .header_count = 0,
+        .method = "POST",
+        .req_body = REQUEST,
+        .req_body_len = sizeof REQUEST - 1,
+        .body = body,
+        .body_cap = sizeof body,
+        .timeout_ms = 1000,
+    };
+    assert(net_http_get_ex(&req) == HTTP_RESULT_OK);
+    assert(demo_http_client_request_body_len() == sizeof REQUEST - 1);
+    assert(strcmp(demo_http_client_request_body(), REQUEST) == 0);
+}
+
+static void test_post_write_failure_is_transport(void) {
+    demo_http_client_reset();
+    set_scenario(200, "{}", 2);
+    demo_http_client_scenario_t sc;
+    memset(&sc, 0, sizeof sc);
+    sc.status_code = 200;
+    sc.fetch_headers_result = 2;
+    sc.read_error_after = -1;
+    sc.write_error = ESP_FAIL;
+    demo_http_client_set_scenario(&sc);
+
+    char body[8];
+    const net_http_request_t req = {
+        .url = "https://ark.example.test/",
+        .headers = NULL,
+        .header_count = 0,
+        .method = "POST",
+        .req_body = "{}",
+        .req_body_len = 2,
+        .body = body,
+        .body_cap = sizeof body,
+        .timeout_ms = 1000,
+    };
+    assert(net_http_get_ex(&req) == HTTP_RESULT_TRANSPORT);
+    assert(demo_http_client_cleanup_count() == 1);
+}
+
+static void test_method_and_body_contract_is_enforced(void) {
+    demo_http_client_reset();
+
+    char body[8];
+
+    // 未知方法：不透传给服务端，直接按非法参数拒绝。
+    const net_http_request_t put = {
+        .url = "https://example.test/x",
+        .headers = NULL,
+        .header_count = 0,
+        .method = "PUT",
+        .body = body,
+        .body_cap = sizeof body,
+        .timeout_ms = 1000,
+    };
+    assert(net_http_get_ex(&put) == HTTP_RESULT_TRANSPORT);
+
+    // GET 带请求体：拒绝，而不是发出一个畸形请求。
+    const net_http_request_t get_with_body = {
+        .url = "https://example.test/x",
+        .headers = NULL,
+        .header_count = 0,
+        .method = "GET",
+        .req_body = "{}",
+        .req_body_len = 2,
+        .body = body,
+        .body_cap = sizeof body,
+        .timeout_ms = 1000,
+    };
+    assert(net_http_get_ex(&get_with_body) == HTTP_RESULT_TRANSPORT);
+
+    // 有长度却没指针：调用方 bug，不能静默补齐成空体。
+    const net_http_request_t missing_body = {
+        .url = "https://example.test/x",
+        .headers = NULL,
+        .header_count = 0,
+        .method = "POST",
+        .req_body = NULL,
+        .req_body_len = 2,
+        .body = body,
+        .body_cap = sizeof body,
+        .timeout_ms = 1000,
+    };
+    assert(net_http_get_ex(&missing_body) == HTTP_RESULT_TRANSPORT);
+
+    // 非法参数一个 socket 都不该开。
+    assert(demo_http_client_init_count() == 0);
+    assert(demo_http_client_cleanup_count() == 0);
+}
+
 int main(void) {
     test_success_streams_the_body_in_chunks();
     test_oversized_body_is_truncated_and_flagged();
@@ -609,6 +780,12 @@ int main(void) {
     test_ex_caller_user_agent_replaces_default();
     test_ex_oversized_body_is_truncated_and_flagged();
     test_ex_empty_2xx_body_is_ok();
+    test_default_request_is_get_with_no_body();
+    test_thin_wrapper_stays_get();
+    test_post_sends_the_exact_body();
+    test_post_body_is_copied_byte_for_byte();
+    test_post_write_failure_is_transport();
+    test_method_and_body_contract_is_enforced();
     puts("net http tests: PASS");
     return 0;
 }

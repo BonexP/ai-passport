@@ -9,6 +9,7 @@ static const page_id_t RING[] = {
     PAGE_WEATHER,
     PAGE_USAGE,
     PAGE_QUOTE,
+    PAGE_VOLC,
 };
 
 #define RING_COUNT (sizeof RING / sizeof RING[0])

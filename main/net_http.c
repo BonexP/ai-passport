@@ -117,6 +117,30 @@ http_result_t net_http_get_ex(const net_http_request_t *req) {
         return HTTP_RESULT_TRANSPORT;
     }
 
+    // 方法只接受 GET / POST。空串与 NULL 都按 GET 处理（既有调用方一个都没改），
+    // 其余方法名直接拒绝——这里不做"未知方法透传"，那只会把错误推给服务端。
+    bool is_post = false;
+    if (req->method != NULL && req->method[0] != '\0') {
+        if (strcmp(req->method, "GET") == 0) {
+            is_post = false;
+        } else if (strcmp(req->method, "POST") == 0) {
+            is_post = true;
+        } else {
+            return HTTP_RESULT_TRANSPORT;
+        }
+    }
+    // 请求体只能跟随 POST。req_body 与 req_body_len 必须一致：给了字节数却没给
+    // 指针，或给了指针却漏了长度，都是调用方的 bug，不能静默补齐。
+    if (req->req_body == NULL && req->req_body_len != 0) {
+        return HTTP_RESULT_TRANSPORT;
+    }
+    if (req->req_body != NULL && req->req_body_len != 0 && !is_post) {
+        return HTTP_RESULT_TRANSPORT;
+    }
+    if (req->req_body_len > (size_t)INT32_MAX) {
+        return HTTP_RESULT_TRANSPORT;
+    }
+
     const uint32_t timeout_ms =
         req->timeout_ms != 0 ? req->timeout_ms : (uint32_t)NET_HTTP_TIMEOUT_MS;
     // 头文件声明 uint32_t，config.timeout_ms 是 int。先夹到 INT32_MAX，避免回绕。
@@ -126,12 +150,19 @@ http_result_t net_http_get_ex(const net_http_request_t *req) {
     http_header_probe_t probe = {0};
     const esp_http_client_config_t config = {
         .url = req->url,
+        .method = is_post ? HTTP_METHOD_POST : HTTP_METHOD_GET,
         .timeout_ms = idf_timeout_ms,
         // 证书 bundle 做完整校验（链 + 域名 + 有效期）。有效期依赖 SNTP 已同步：
         // 时间不可信时调用方根本不该走到这里。
         .crt_bundle_attach = esp_crt_bundle_attach,
+        // 接收缓冲 512 B 足够（响应头很短，响应体由调用方的静态缓冲承接）。
         .buffer_size = 512,
-        .buffer_size_tx = 512,
+        // 发送缓冲必须装下 P6 的整套已签名请求头：Authorization 一项就约 250 B，
+        // 再加 X-Date、X-Content-Sha256、Content-Type、UA 与客户端自加的 Host/Accept。
+        // 512 B 在设备上实测触发 "Buffer length is small to fit all the headers"：
+        // IDF 会分块续写所以请求仍成功，但每次请求都打一条 ERROR 日志。1024 B 让它
+        // 一次写完，代价只是请求期间多 512 B 堆。
+        .buffer_size_tx = 1024,
         .keep_alive_enable = false,
         .event_handler = on_http_event,
         .user_data = &probe,
@@ -146,10 +177,23 @@ http_result_t net_http_get_ex(const net_http_request_t *req) {
         apply_header(client, &req->headers[i]);
     }
 
-    esp_err_t err = esp_http_client_open(client, 0);
+    esp_err_t err = esp_http_client_open(client, is_post ? (int)req->req_body_len : 0);
     if (err != ESP_OK) {
         esp_http_client_cleanup(client);
         return err == ESP_ERR_TIMEOUT ? HTTP_RESULT_TIMEOUT : HTTP_RESULT_TRANSPORT;
+    }
+
+    // 请求体按调用方给的长度一次写完。写少了或写失败都说明这次请求的签名字节
+    // 与线上字节不一致（POST 的签名覆盖请求体），必须按传输失败处理，
+    // 不能让服务端给出一个"签名不匹配"的误导性错误。
+    if (is_post && req->req_body_len > 0) {
+        const int written =
+            esp_http_client_write(client, req->req_body, (int)req->req_body_len);
+        if (written < 0 || (size_t)written != req->req_body_len) {
+            esp_http_client_close(client);
+            esp_http_client_cleanup(client);
+            return HTTP_RESULT_TRANSPORT;
+        }
     }
 
     int64_t content_length = esp_http_client_fetch_headers(client);

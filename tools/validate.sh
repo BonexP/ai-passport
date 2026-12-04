@@ -120,6 +120,16 @@ run_static_checks() {
         tests/test_usage_source.c main/usage_source.c main/json_field.c \
         -o "${test_dir}/test_usage_source"
     "${test_dir}/test_usage_source"
+    # 火山管控面签名：SHA-256/HMAC 已知答案 + 官方文档样例的规范请求哈希。
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_volc_sign.c main/volc_sign.c \
+        -o "${test_dir}/test_volc_sign"
+    "${test_dir}/test_volc_sign"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_volc_source.c main/volc_source.c main/volc_sign.c \
+        main/json_field.c \
+        -o "${test_dir}/test_volc_source"
+    "${test_dir}/test_volc_source"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_quote_source.c main/quote_source.c \
         -o "${test_dir}/test_quote_source"
@@ -138,6 +148,11 @@ run_static_checks() {
         tests/test_quote_view.c main/quote_view.c main/quote_source.c \
         -o "${test_dir}/test_quote_view"
     "${test_dir}/test_quote_view"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_volc_view.c main/volc_view.c main/volc_source.c \
+        main/volc_sign.c main/json_field.c \
+        -o "${test_dir}/test_volc_view"
+    "${test_dir}/test_volc_view"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Itests/demo_stubs -Imain \
         tests/test_net_http.c main/net_http.c main/http_body.c \
         tests/demo_stubs/demo_http_client_stack.c \
@@ -281,6 +296,7 @@ run_static_checks() {
         main/app_data.c main/app_data_shared.c main/app_location.c \
         main/wifi_status.c main/wifi_status_shared.c \
         main/usage_source.c main/json_field.c \
+        main/volc_source.c main/volc_sign.c \
         -Wl,--gc-sections -o "${test_dir}/test_net_worker"
     "${test_dir}/test_net_worker"
     # 多源之后新增的隔离、门禁与映射语义。与 test_net_worker.c 同构（白盒 include .c），
@@ -292,6 +308,7 @@ run_static_checks() {
         main/app_data.c main/app_data_shared.c main/app_location.c \
         main/wifi_status.c main/wifi_status_shared.c \
         main/usage_source.c main/json_field.c \
+        main/volc_source.c main/volc_sign.c \
         -Wl,--gc-sections -o "${test_dir}/test_net_worker_sources"
     "${test_dir}/test_net_worker_sources"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \

@@ -37,3 +37,8 @@ bool json_field_string(const char *doc, const char *path, char *out, size_t cap)
 // 转换用 strtod，因此 12.34 会按 double 的最接近值返回。
 // 返回 false 时不改写 *out；out 为 NULL 时返回 false。
 bool json_field_number(const char *doc, const char *path, double *out);
+
+// 路径是否存在（只要能沿对象路径命中一个值就返回 true，不校验该值的类型与
+// 合法性）。P6 的套餐响应里"窗口缺失"与"窗口存在但字段非法"必须区分开：
+// 缺失是合法的（页面隐藏那一行），非法必须整份判失败。doc/path 非法返回 false。
+bool json_field_exists(const char *doc, const char *path);

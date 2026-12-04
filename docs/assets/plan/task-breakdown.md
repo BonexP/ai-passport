@@ -17,10 +17,13 @@ the new provisioning fields have been measured on hardware. P5 (the AMD Radeon C
 is in progress: P5.1 through P5.6 are implemented with host tests and merged into
 `feature/my-custom`; only P5.7, the device measurement, remains. Usage is not persisted to
 NVS, see the decision note at the end of section 7. It is ordered
-before P3, see section 9. P3 (stock quotes) is in progress: the data source is settled on
-Tencent quotes (2026-11-17, see section 8); P3.1 through P3.3 (watchlist, provider decision,
+before P3, see section 10. P3 (stock quotes) is in progress: the data source is settled on
+Tencent quotes (2026-11-17, see section 9); P3.1 through P3.3 (watchlist, provider decision,
 quote parser) are implemented with host tests, while P3.4 (polling scheduler) and P3.5
-(quote page) are in progress and pending integration. This file decomposes the
+(quote page) are in progress and pending integration. P6 (the Volcengine Agent Plan and account
+balance page) is implemented: the API contracts are recorded in `project-plan.md` section 4.6
+(2026-12-03), P6.1 through P6.6 are merged into `feature/my-custom` with host tests and a passing
+firmware build, and only P6.7 (device measurement) remains. This file decomposes the
 phases in `project-plan.md` into atomic tasks with verifiable acceptance criteria, so that each
 task can be taken on a topic branch and reviewed on its own.
 
@@ -135,7 +138,33 @@ and the first successful fetch, and a temperature from last night is still rough
 the usage quota is not. Usage therefore lives on the `app_data` bus for the session only, and a
 reboot shows `Updating...` until the first request returns.
 
-## 8. Open decisions blocking work
+## 8. P6: Volcengine Agent Plan and account balance
+
+| ID | Task | Acceptance |
+| --- | --- | --- |
+| P6.1 | `volc_sign`: V4 canonical request, string-to-sign and the chained HMAC-SHA256 over date, region, service and `request`, plus the signed-header list for both calls. Pure C with no ESP-IDF or mbedTLS calls in the logic layer, so the host tests it | Known-answer tests: SHA-256 of the empty string and of `{}`, the RFC 4231 HMAC vectors, and the canonical request and signature of the two documented calls against an independent expected value recorded in the test data. No formatted output ever contains a credential |
+| P6.2 | Credential accessors `app_config_volc_ak()` and `app_config_volc_sk()`, the `main/app_config.local.h.example` template entries, the boot self-check, and an `AKLT` pattern in `tools/check_repo.py` | Contract tests cover both present, both absent, only one present (an invalid build), empty, non-printable and over-length values; a planted `AKLT...` string fails the repository check; the boot log states configured or not configured, never a value |
+| P6.3 | Transport: `net_http_request_t` gains a method and a request body, `net_http_get_ex()` keeps GET with an empty body as its default, and the HTTP stub records the method and the body bytes | Host tests assert one POST for the plan call with the exact `{}` body, one GET for the balance call, unchanged behaviour on the weather, usage and quote paths, and a readable body on a non-2xx response |
+| P6.4 | `volc_source`: URL, headers and body for both calls, parsers into `plan_state_t` and `balance_state_t`, the `ResponseMetadata.Error.Code` mapping, and the formatters for AFP at 1e-2, money in cents and the reset clock | Host tests run the documented payloads plus a missing field, `null`, a string where a number belongs, out-of-range values, one error envelope per mapped code, a truncated body and a non-object body; the URL test asserts no credential appears; the reset-clock test covers `HH:MM`, a missing value and an out-of-range epoch |
+| P6.5 | Multi-source worker: `NET_SOURCE_PLAN` and `NET_SOURCE_BALANCE` with per-source schedule, visibility, refresh and backoff; no socket when the credential is missing; at most one fetch per loop iteration | Host tests assert isolated backoff, a hidden page never fetches, a missing credential publishes the not-configured status and opens zero sockets, a failure keeps the previous numbers and only moves the status, and two due sources fetch in separate iterations |
+| P6.6 | Page and ring wiring: `PAGE_VOLC`, `ROUTE_REFRESH_VOLC` refreshing both sources, the five-page ring order, the page layout, and the pure view state table | Ring and router host tests cover the ring order, the per-page key table and an OK click refreshing both sources; view tests cover every failure mapping, the `CNY` and arrears lines and the hidden plan block; the screen result is Unverified until the device test |
+| P6.7 | Device measurement and delivery record | Both TLS chains, signature acceptance, body sizes, the heap watermark, the numbers against the Volcengine console and the five-hour reset clock are recorded; anything not measured is listed under Unverified |
+
+P6.3 changes shared code, so it lands first and alone, exactly like P5.1. P6.1 and P6.2 do not
+depend on the transport and can land in any order. Nothing in this phase is persisted: plan
+windows and balances are session-scoped for the reason recorded in `project-plan.md` section 4.6.
+
+Status 2026-12-03: P6.1 through P6.6 are implemented and covered by host tests, and the
+ESP-IDF build produces a verified merged image. A host-side authenticated read-only call with
+the sub-user credential confirmed the signature construction and both endpoints, and its real
+payloads pass the parsers; measured wire types are recorded in `project-plan.md` section 4.6.
+P6.7 was measured on the reference device on 2026-12-03 with a REPL-enabled diagnostic build:
+both endpoints and TLS chains passed, the signed headers were accepted, the on-device formatted
+values match the host parser, a 1024-byte request-header buffer removed the IDF header-buffer
+error, and the heap watermark was recorded. Human checks remain: panel rendering, the numbers
+against the Volcengine console, and the failure-state screens.
+
+## 9. Open decisions blocking work
 
 These must be settled before the tasks that depend on them, and each is recorded as a decision
 note rather than left implicit:
@@ -157,20 +186,41 @@ note rather than left implicit:
    (`project-plan.md` section 4.5). Whether `GET /v1/usage` counts against the per-minute
    allowance is open and does not block P5, because the 10-minute cadence is far below both
    documented limits.
+7. ~~P6 scope~~ - settled 2026-12-03: the Agent Plan quota snapshot and the account available
+   balance only (see `project-plan.md` section 4.6). Per-model detail, plan expiry, team seats,
+   purchasing and Coding Plan are excluded, so P6.4 parses the two documents it is given and
+   nothing else.
+8. ~~P6 credential~~ - settled 2026-12-03: a read-only IAM sub-user AK/SK pair, compile-time in
+   `app_config.local.h`, both macros present or both absent. Rebuilding and reflashing is the
+   rotation path; NVS storage and a provisioning field stay a later option.
+9. P6 console prerequisites: which IAM action identifiers a sub-user needs for `GetAFPUsage` and
+   `QueryBalanceAcct` is not stated in the public documentation, and team Agent Plan needs a
+   `SeatID` that no published API returns. Both are settled in the console before P6.7, and
+   neither blocks P6.1 to P6.6, which report a 403 or a 404 as their own state.
+10. The rate limits for the two P6 read actions are not published. The 10-minute cadence is
+    orders of magnitude below every documented OpenAPI limit, so this changes documentation,
+    not behaviour, like item 6.
+11. `Currency` is absent from the published balance response table. P6.4 treats it as optional
+    and the page labels domestic amounts `CNY` unless the field carries another value.
 
-## 9. Suggested order
+## 10. Suggested order
 
 P0 firmware build (done), then P1.1 to P1.5 as one vertical slice (store, state machine,
 worker). Next P1.8 preset seeding, because it is what first gives the pipeline real data, then
 P1.7 status page, the first time the result is visible on the screen. After that P1.9 and P1.10
 for provisioning, then P2.1 and P2.2 (shared client and parser), P2.3 and P2.4, then P5, then
-P3, and P4 last.
+P6, then P3, and P4 last.
 
 P5 comes before P3 because both need the multi-source split and P5 is the smaller slice: one
 endpoint, one resource shape, no trading calendar. Proving the split there keeps a stock-quote
 bug from hiding behind a refactor.
 
-## 10. Portability tasks (conditional)
+P6 follows P5 for the same reason and adds the only new transport capability in this plan, a
+signed request with a method and a body. It goes before P3 because it needs no trading calendar,
+no font and no new asset; if the signature module needs a second iteration, it should not hold
+the stock page behind it.
+
+## 11. Portability tasks (conditional)
 
 The chosen workflow is: edit on Windows, verify on CI, flash on Windows. Under that workflow the
 gate never runs on Windows, so PT.1 to PT.3 below are **not needed**. They are recorded so the work

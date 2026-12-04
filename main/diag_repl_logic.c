@@ -23,6 +23,9 @@ bool diag_page_arg_parse(const char *arg, page_id_t *out) {
     case '3':
         *out = PAGE_QUOTE;
         return true;
+    case '4':
+        *out = PAGE_VOLC;
+        return true;
     default:
         return false;
     }

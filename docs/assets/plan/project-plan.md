@@ -11,8 +11,11 @@ display logic are implemented with host tests; the multi-source worker and the p
 implemented too, leaving only the device measurement. The
 usage record stays in RAM for the session only: it is not snapshotted to NVS, because the quota
 resets at midnight Beijing time and an overnight copy would be wrong rather than merely stale.
-It is ordered before P3.
-Research date: 2026-10-27, against upstream `main` at `006c227`. AMD Radeon Cloud API research: 2026-11-10, against documentation last updated 2026-11-03.
+It is ordered before P3. P6 (the Volcengine Agent Plan and account balance page, section 4.6)
+is implemented: both API contracts were researched on 2026-12-03 against the official
+documentation, P6.1 through P6.6 are merged into `feature/my-custom` with host tests and a
+passing firmware build, and only the device measurement (P6.7) remains.
+Research date: 2026-10-27, against upstream `main` at `006c227`. AMD Radeon Cloud API research: 2026-11-10, against documentation last updated 2026-11-03. Volcengine control-plane and billing API research: 2026-12-03, against documentation read the same day.
 
 Bottom line: the feature set is feasible without an external helper service. The only
 hard constraint is RAM: the board has no PSRAM, so features compete for roughly 320 KB
@@ -206,7 +209,7 @@ Every fact below was read on 2026-11-10 from the official documentation (last up
 | The daily period is the calendar day in Beijing time; `daily_reset_at` carries the exact instant with a `+08:00` offset | Show the clock time taken from `daily_reset_at`. A countdown would need ISO-8601-with-offset to epoch arithmetic and buys nothing when the reset is always 00:00 |
 | `401` covers both a missing header and a rejected key, `429` carries `Retry-After`, `502` and `503` are transient, and errors arrive in two different envelopes (`error` or `detail`) | The page tells "key rejected" apart from "rate limited" and from "service unavailable". That distinction is the whole answer to "why is the card empty", and a single generic failure code cannot carry it |
 | `include_recent` defaults to `false` | Omit the parameter. `recent` is the only unbounded part of the document, and the screen has no room for request-level detail |
-| Response size: the documented example measures about 0.6 KB compact and 0.8 KB indented, `by_model` included | Fits the existing 4 KB shared body buffer with a wide margin. Truncation is a parse failure with its own message; partial numbers are never displayed |
+| Response size: the documented example measures about 0.6 KB compact and 0.8 KB indented, `by_model` included | Fits the shared body buffer with a wide margin. The buffer was raised from 4 KB to 8 KB on 2026-11-19 after the live payload measured 4.3 KB (commit `46eb0c9`). Truncation is a parse failure with its own message; partial numbers are never displayed |
 
 Decision: one authenticated GET per fetch, parsed by the existing field extractor into a second
 record on the `app_data` bus, and rendered on a new page in the product ring: status, weather,
@@ -299,10 +302,167 @@ erase the quota it was showing. The status line distinguishes: no key configured
 `usage_view_state()` and its table are host-tested; only the glyphs on the panel stay unverified
 until the device test.
 
-**Memory cost.** No new task, stack or buffer: the same worker, the same 4 KB body, one TLS
-session at a time, fetches strictly sequential. The additions are one `usage_state_t` (about
-72 bytes) on the bus and the page's LVGL objects. The heap watermark is recorded with the P5
-device test like every other feature.
+**Memory cost.** No new task, stack or buffer: the same worker, the 8 KB body it shares with
+every other source, one TLS session at a time, fetches strictly sequential. The additions are
+one `usage_state_t` (about 72 bytes) on the bus and the page's LVGL objects. The heap watermark
+is recorded with the P5 device test like every other feature.
+
+### 4.6 Volcengine Agent Plan quota and account balance: feasible, two signed requests
+
+Objective: one product page showing the Agent Plan quota snapshot of the developer's own
+subscription and the current available balance of the Volcengine account. Both facts live in
+the Volcengine control plane, not in the data plane the device already talks to.
+
+The first paragraph below was read on 2026-12-03 from the official API documentation and the
+published ARK API catalog (section 10 lists the pages). One authenticated read-only call per
+endpoint was then made on 2026-12-03 during device-test preparation, and the measured differences
+from the published field tables are recorded inline: `Quota`/`Used` arrive as JSON numbers (up to
+four decimals) although the field table calls them strings, `PlanType` arrives lowercase, and
+`Currency` is present with value `CNY`. No credential or account figure is recorded here.
+
+| Fact | Consequence for the design |
+| --- | --- |
+| Plan quota: `POST https://ark.cn-beijing.volcengineapi.com/?Action=GetAFPUsage&Version=2024-01-01` with the empty JSON body `{}` | One request with no parameters: the subscription is identified by the credential, so the device cannot ask for the wrong account's plan |
+| Balance: `GET https://billing.volcengineapi.com/?Action=QueryBalanceAcct&Version=2022-01-01`, no parameters | A second request against a different host and service. Both fit the existing transport once it can send a method and a request body |
+| Both APIs authenticate with the Volcengine V4 HMAC-SHA256 signature over an AK/SK pair. ARK API keys are data-plane credentials; their `Authorization: Bearer` form is not accepted by the control plane | One credential set covers both sources. The AMD `rc-` key path stays untouched, and an ARK model key is never reused for account data |
+| Plan response: `Result.PlanType` (`Small`/`Medium`/`Large`/`Max`; measured lowercase) and the windows `AFPFiveHour`, `AFPDaily`, `AFPWeekly`, `AFPMonthly`, each holding `Quota` and `Used` (published as decimal strings; measured as JSON numbers with up to four decimals) plus `SubscribeTime` and `ResetTime` (epoch milliseconds) | Fields sit at `Result.<window>.<field>`, inside the existing extractor's depth and path limits; there is no array to descend, so `json_field` is enough. The parser accepts both representations and rounds to 1e-2 AFP, so a documentation-versus-wire mismatch cannot blank the page |
+| Balance response: `Result` with `AccountID`, `AvailableBalance`, `CashBalance`, `CreditLimit`, `FreezeAmount` and `ArrearsBalance`, all amounts as two-decimal strings; `AvailableBalance = CashBalance + CreditLimit - FreezeAmount - ArrearsBalance`, and a negative available balance means arrears | Amounts are parsed into fixed-point cents, never floats. The page can state the available balance and the arrears amount separately instead of collapsing them |
+| `Currency` appears in the API metadata contract but not in the published response table; measured to be present as `"CNY"` | Treat it as optional and let a present value override the `CNY` default. A currency symbol invented when the field is missing would misstate money |
+| Signature: canonical request over the method, URI, canonical query string, signed headers (`host`, `x-date`, and `x-content-sha256` when a body is sent) and `HexEncode(SHA256(body))`; then HMAC-SHA256 chained over date, region, service and `request`; final header `Authorization: HMAC-SHA256 Credential=<AK>/<YYYYMMDD>/cn-beijing/<service>/request, SignedHeaders=..., Signature=...` | The firmware implements the algorithm itself: about five HMAC-SHA256 calls and two SHA-256 calls per request, all available in mbedTLS and cheap at 160 MHz |
+| `X-Date` is the current UTC second and the default signature validity is 900 seconds | SNTP is already a hard gate for TLS. A clock outside that window fails as `InvalidTimestamp`, which must stay distinct from a rejected credential |
+| Errors arrive as HTTP 4xx/5xx **with** a JSON body: `ResponseMetadata.Error.Code` takes values such as `InvalidAccessKey`, `SignatureDoesNotMatch`, `InvalidTimestamp`, `ResourceNotFound.Plan` (no personal Agent Plan), `OperationDenied.CheckAllowActionKey`, `FlowLimitExceeded`, `ServiceUnavailableTemp`, `InternalError` | Unlike the AMD path, the body must be inspected on non-2xx before the page claims "bad response": "not subscribed" and "key rejected" are different answers to "why is this card empty" |
+| Response sizes: `GetAFPUsage` about 585 bytes and `QueryBalanceAcct` about 330 bytes | Both fit the shared 8 KB body buffer. Two fetches per cycle stay sequential, so one TLS session is in flight at a time |
+| Subscription state: `POST /?Action=GetPersonalPlan&Version=2024-01-01` with `{"Plan":"AgentPlan"}` returns the plan `Status` and `EndTime` | Out of scope for v1: `PlanType` in the usage response is enough to name the plan, and subscription expiry is not what this page is for |
+
+Decision: a new ring page (`PAGE_VOLC`) fed by two new worker sources, one per control-plane
+call, rendered by a pure view module and host-tested like the usage page. The two sources share
+the signature module and the error-envelope parser.
+
+Implementation status (2026-12-03): `volc_sign` implements SHA-256 and HMAC-SHA256 in pure C
+and builds the V4 canonical request and signature; its host tests reproduce the official GET
+sample's canonical hash and reproduce the independent expected signatures for both calls.
+`volc_source` owns the two signed calls, the strict fixed-point parsers (AFP at 1e-2, money in
+cents) and the `ResponseMetadata.Error.Code` mapping. `net_worker` fetches at most one of the
+two new sources per loop iteration with independent schedules and backoff, and a missing
+credential opens no socket. `page_volc` and `volc_view` render the two cards over the five-page
+ring. The repository static gate and the ESP-IDF firmware build both pass.
+
+Device measurement (P6.7, 2026-12-03, reference device with a REPL-enabled diagnostic build):
+both endpoints authenticate and return 200, both TLS certificate chains validate, the
+`Authorization` headers are accepted, and the values formatted on the device match the host
+parser on the same payloads (`Agent Plan - Small`, the three window lines, the reset clock and
+the `CNY` balance line). The signed header set does not fit the default 512-byte request-header
+buffer: esp_http_client splits the write and the request still succeeds, but logs
+`HTTP_HEADER: Buffer length is small to fit all the headers` on every signed call, so
+`net_http` now uses a 1024-byte request buffer. After both fetches settle, the diagnostic build
+reports 57,960 bytes free, a 43,008-byte largest internal block and a 10,320-byte minimum
+watermark (REPL overhead included). Still human-verified: the panel rendering, the numbers
+against the Volcengine console and the failure-state screens; per-account `Currency` remains an
+observation, not a guarantee.
+
+**Credentials and least privilege.** The AK/SK pair is far more powerful than the AMD usage key,
+so the credential is a read-only IAM sub-user, never the root account, and the topology stays
+device-only per section 5:
+
+- `APP_CONFIG_VOLC_AK` and `APP_CONFIG_VOLC_SK` live in `main/app_config.local.h`, which git
+  ignores, exactly like `APP_CONFIG_AMD_KEY`. `main/app_config.h` declares two accessors
+  returning `const char *` (NULL when the section is absent), and `main/app_config.c` remains
+  the only translation unit that includes the local header.
+- The boot self-check accepts "both present and well-formed" or "both absent"; one without the
+  other is an invalid build, because a half key cannot sign anything and would only produce a
+  misleading failure.
+- A CI build carries no credential. The page then renders `Not configured` and opens no socket,
+  the same build-form rule item 12 records for the AMD page.
+- The pair lands in `.rodata` in plaintext and can be extracted from a flash dump. This is not a
+  security boundary: it keeps the secret out of git, not off the device. Least privilege and
+  rotation are what bound the damage, and neither the code nor the UI may imply that the
+  firmware protects the credential.
+- The AK has the `AKLT` prefix, so `tools/check_repo.py` gains a `AKLT` secret pattern. The SK
+  has no stable shape and cannot be pattern-matched; the tracked template stays a placeholder.
+- The secret appears only in the `Authorization` header. No log line prints a header, a
+  canonical request or a signature, and `net_http` keeps its existing no-logging property.
+- Rotating the credential is a rebuild and reflash, the same answer as item 11.
+
+**What the network layer has to change.** The control plane is the first caller in this project
+that needs a method and a body, and its errors carry meaning in the response body:
+
+1. `net_http_request_t` gains a method and a request body. `net_http_get_ex()` keeps GET with an
+   empty body as the default so the weather, usage and quote paths and their tests stay as they
+   are; the plan call sends `{}` as a POST and the balance call stays a GET.
+2. `net_worker` gains `NET_SOURCE_PLAN` and `NET_SOURCE_BALANCE`. Each has its own schedule,
+   visibility and refresh flag like every P5 source, and both report at most one fetch per loop
+   iteration.
+3. A source whose credential is missing never opens a socket and publishes its own
+   "not configured" status, so a CI build shows a build form rather than a network failure.
+4. Non-2xx bodies are parsed for `ResponseMetadata.Error.Code` before the transport result is
+   reported, because the outcomes behind a 4xx are not interchangeable.
+
+**Persistence: none.** Plan windows reset on the server side and the balance moves whenever any
+service on the account is used, so a record read at 23:59 is not "old" the next morning but
+wrong, which is the same reasoning item 13 records for the AMD quota. Both records live on the
+`app_data` bus for the session only; a reboot shows the status card until the first response.
+
+**Display.** 240x320 portrait, the existing product shell, no new visual language:
+
+| Row | Content | Source field |
+| --- | --- | --- |
+| Header | `AI PASSPORT`, battery | existing `ui_product_header` |
+| Title | `Volcengine` | static |
+| Plan card | `Agent Plan - Large` | `Result.PlanType` |
+| Plan line 1 | `5h 12.5 / 50.0 AFP`, a 2 px used-over-limit bar and `reset 18:00` | `AFPFiveHour.Used`, `.Quota`, `.ResetTime` |
+| Plan line 2 | `Week 150.0 / 500.0` | `AFPWeekly.*` |
+| Plan line 3 | `Month 850.5 / 2000.0` | `AFPMonthly.*` |
+| Balance card | `Balance 77.01` with the unit `CNY` | `Result.AvailableBalance` |
+| Balance detail | `Cash 83.01  Arrears 0.00` | `Result.CashBalance`, `Result.ArrearsBalance` |
+| Footer | `OK refresh   UP/DOWN page` | existing convention |
+
+Quota values are stored as fixed-point integers at 1e-2 AFP, so no float survives the parser;
+money is stored as cents for the same reason. The reset clock is `ResetTime` epoch milliseconds
+plus the fixed +08:00 offset of the `cn-beijing` control plane, formatted as `HH:MM` by a pure,
+host-tested function; weekly and monthly reset dates are not shown because a calendar date adds
+formatting cost for no decision the page supports. The `AFPDaily` window is parsed but not
+rendered: it applies only to some model classes and would read as a false zero on accounts
+where the server returns `0`.
+
+**Failure display.** The two sources fail independently and neither erases the other's numbers:
+
+| Situation | Response mapping | Page text |
+| --- | --- | --- |
+| No credential in the build | no request, no socket | `Not configured` |
+| `InvalidAccessKey`, `SignatureDoesNotMatch`, HTTP 401 | credential rejected | `Key rejected` |
+| `InvalidTimestamp`, HTTP 400 | clock outside the signature window | `Check clock` |
+| `ResourceNotFound.Plan`, HTTP 404 | account holds no personal Agent Plan | `No Agent Plan` |
+| `OperationDenied.CheckAllowActionKey`, HTTP 403 | action not allowed for this credential | `Not allowed` |
+| `FlowLimitExceeded`, HTTP 429 | rate limited | `Rate limited` |
+| `ServiceUnavailableTemp`, HTTP 5xx, timeout, TLS or transport failure | transient | `Unavailable` |
+| Oversized or unparsable body | truncation or bad document | `Bad response` |
+
+A successful response keeps the last good numbers on screen and updates only its status line,
+exactly like the usage page. The mapping table is a pure function with host tests; only the
+glyphs on the panel remain unverified until the device test.
+
+**Cadence.** The 10-minute interval and the 30-second-to-5-minute backoff already used by the
+other sources, unchanged, and fetches happen only while the page is visible. OK click asks the
+worker to refresh both sources. Plan quota and balance move only when the account is used
+elsewhere, so ten minutes is a monitor's cadence rather than a meter's; the rate limits for
+these two read actions are not published (section 9, item 17).
+
+**Memory cost.** No new task, stack or buffer. The signature path adds a few hundred bytes of
+worker stack for the canonical request and the chained HMAC context; the two records add about
+200 bytes on the `app_data` bus and the page adds its LVGL objects. The TLS peak and the 4-second
+stop budget are unchanged, because the two calls share the one worker and the one body buffer.
+
+**Non-goals for v1**, so the slice stays reviewable:
+
+- No purchase, renewal, seat assignment or credential rotation on the device. The page reads,
+  and nothing acts.
+- No team Agent Plan: `GetSeatAFPUsage` needs a `SeatID` the device cannot discover from a
+  published API (section 9, item 16).
+- No Coding Plan: its personal usage wire contract is not published and the CLI projection is
+  not evidence of one. The slice handles a 404 as `No Agent Plan` rather than guessing.
+- No per-model usage detail, no bill or invoice history, no alert thresholds.
+- No device-side credential editing in this slice. NVS plus a provisioning field remains a
+  later option with the same treatment as a Wi-Fi password.
 
 ## 5. Architecture: device-only
 
@@ -376,10 +536,17 @@ press on the same budget.
 | P3 | Stock page with eight rows and a host-tested polling scheduler | Correct data during trading hours |
 | P4 | Polish: CJK font, sleep policy, battery readout, offline queue | Overnight battery measurement |
 | P5 | AMD Radeon Cloud usage page: header injection, compile-time key, usage parser and formatters, multi-source worker, third ring page | The numbers match the console's Credits & Usage page; a missing or rejected key says so instead of showing an empty card; host tests cover parsing, formatting, display state and the per-source scheduling |
+| P6 | Volcengine control-plane page: V4 request-signature module, read-only sub-user credential, Agent Plan quota and account balance sources, one new ring page | Plan windows and available balance match the Volcengine console; a missing or rejected credential, an unsubscribed account and a skewed clock each say so; host tests cover signature, parsing, display state and per-source scheduling |
 
 P5 was added after the phases above, so its number is out of implementation order. It is
 scheduled before P3: both need the same multi-source split, and P5 is the smaller slice, so it
 proves the refactor on one endpoint before the stock page leans on it.
+
+P6 was added on 2026-12-03 and is scheduled after P5 and before P4. It reuses the multi-source
+split P5 introduced and adds the only new transport capability in this plan, a signed request
+with a method and a body. It is ordered before P4 because it needs no font, no sleep policy and
+no new asset: it is one page over two small signed requests. P6.1 through P6.6 are implemented
+with host tests; P6.7 remains the device measurement.
 
 Each phase is developed on its own topic branch and merged into the long-lived integration
 branch. Delivery reports follow the upstream four-part format: Build, Host tests, Device tests,
@@ -429,6 +596,28 @@ Unverified.
     generic blob store layer and the day-boundary arithmetic that existed only to decide when to
     hide that copy. Weather keeps its snapshot: it covers the wake-to-first-fetch gap, is marked
     `Offline - saved`, and a temperature from the previous night is still approximately true.
+14. ~~P6 scope~~ Settled 2026-12-03: the Agent Plan quota snapshot and the account available
+    balance only. Per-model detail, plan expiry, team seats, purchasing and Coding Plan are out
+    of scope; section 4.6 records why each one is excluded.
+15. ~~P6 credential model~~ Settled 2026-12-03: a read-only IAM sub-user AK/SK pair in
+    `main/app_config.local.h`, both macros present or both absent, exactly like the AMD key.
+    NVS storage and a provisioning field were considered and deferred; rebuilding and reflashing
+    is the accepted rotation path, as item 11 records for the AMD key.
+16. Which IAM action identifiers a sub-user needs for `GetAFPUsage` and `QueryBalanceAcct` is not
+    stated in the public documentation, and team Agent Plan needs a `SeatID` that no published
+    API returns. Both are console tasks before the sub-user is created; they do not block the
+    firmware, which signs whatever credential it is given and reports a 403 or a 404 as its own
+    state.
+17. The rate limits for the two control-plane read actions are not published. The 10-minute
+    cadence is orders of magnitude below every documented OpenAPI limit, so the open question
+    changes documentation rather than behaviour, exactly like item 9.
+18. ~~`Currency`~~ Settled 2026-12-03: the published balance response table omits it, but the
+    measured response carries `"CNY"`. The page keeps `CNY` as the default and lets a present
+    value override it; whether every account returns it remains a device-test observation.
+19. The five-hour quota window refreshes five hours after the first request in the window, not
+    on a wall clock, so `ResetTime` is the only honest source for the displayed clock time. The
+    device test checks that the rendered time matches the console; a countdown would imply a
+    fixed refresh rule the account does not have.
 
 ## 10. Evidence index
 
@@ -437,6 +626,15 @@ Unverified.
 - Environment and build: `docs/development/engineering/environment-setup.md`, `build-and-test.md`
 - Wi-Fi implementation: `main/wifi_profile_service.c` (networking), `main/wifi_provision_service.c` (provisioning), `main/page_status.c` (status page)
 - Networked application measurements: `docs/reference/noah-1106/xiaonuo-jianlu/README.md`
+- Volcengine ARK control-plane and billing APIs, read 2026-12-03:
+  `https://docs.volcengine.com/docs/zh/ark/get-afp-usage-api.md` (GetAFPUsage request, windows,
+  fields), `.../ark/get-personal-plan-api.md` (GetPersonalPlan status and expiry),
+  `.../ark/base-url-and-authentication.md` (control-plane access-key-only authentication),
+  `https://docs.volcengine.com/docs/zh/billing-center/query-balance-acct-query-user-account-balance-information.md`
+  (QueryBalanceAcct fields and the balance formula), and
+  `https://docs.volcengine.com/docs/zh/api-signature-call-guide/signature-method.md` (V4 canonical
+  request and chained HMAC-SHA256 steps). The published ARK API catalog is
+  `https://arkdocs.tos-cn-beijing.volces.com/api-schema/index.json`.
 - SoftAP resource budget: `docs/reference/phoenixzhc/softap-provisioning-and-resource-budget.md`
 - Dependency inventory: `components/bsp/idf_component.yml`
 - Fork workflow: `docs/fork-guide.md`

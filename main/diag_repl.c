@@ -28,6 +28,7 @@
 #include "esp_timer.h"
 #include "net_worker.h"
 #include "usage_view.h"
+#include "volc_view.h"
 #include "wifi_profile.h"
 #include "wifi_profile_nvs.h"
 #include "wifi_status.h"
@@ -180,6 +181,81 @@ static int cmd_net(int argc, char **argv) {
     return 0;
 }
 
+// 火山管控面两个数据源的诊断命令：打印原始记录与按页面同一套 formatter 出来的
+// 文案，用来把屏幕数字和火山控制台逐项对照。凭据只报"已配置/未配置"，不打值。
+static const char *volc_status_text(volc_status_t status) {
+    switch (status) {
+    case VOLC_STATUS_NONE:         return "none";
+    case VOLC_STATUS_OK:           return "ok";
+    case VOLC_STATUS_NO_KEY:       return "no_key";
+    case VOLC_STATUS_KEY_REJECTED: return "key_rejected";
+    case VOLC_STATUS_CHECK_CLOCK:  return "check_clock";
+    case VOLC_STATUS_NO_PLAN:      return "no_plan";
+    case VOLC_STATUS_NOT_ALLOWED:  return "not_allowed";
+    case VOLC_STATUS_RATE_LIMITED: return "rate_limited";
+    case VOLC_STATUS_UNAVAILABLE:  return "unavailable";
+    case VOLC_STATUS_TRUNCATED:    return "truncated";
+    case VOLC_STATUS_BAD_BODY:     return "bad_body";
+    }
+    return "unknown";
+}
+
+static bool volc_key_configured(void) {
+    const char *ak = app_config_volc_ak();
+    const char *sk = app_config_volc_sk();
+    return ak != NULL && sk != NULL && ak[0] != '\0' && sk[0] != '\0';
+}
+
+static int cmd_volc(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+
+    app_data_t data;
+    app_data_read(app_data_shared(), &data);
+    const plan_record_t *plan = &data.plan;
+    const balance_record_t *balance = &data.balance;
+
+    printf("volc\n");
+    printf("  plan: seq=%u status=%s has_data=%d key=%s age_ms=%" PRId64 "\n",
+           (unsigned)plan->seq, volc_status_text(plan->status), plan->plan.has_data ? 1 : 0,
+           volc_key_configured() ? "configured" : "absent",
+           age_ms_from_uptime(plan->fetched_uptime_ms));
+
+    char a[32];
+    char b[32];
+    if (plan->plan.has_data) {
+        char header[40];
+        if (volc_view_plan_header(&plan->plan, header, sizeof header)) {
+            printf("  header=%s\n", header);
+        }
+        const volc_plan_line_t lines[] = {VOLC_PLAN_LINE_FIVE_HOUR, VOLC_PLAN_LINE_WEEK,
+                                          VOLC_PLAN_LINE_MONTH};
+        for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+            if (volc_view_plan_line(&plan->plan, lines[i], a, sizeof a)) {
+                printf("  line%d=%s\n", (int)i + 1, a);
+            }
+        }
+        if (volc_view_plan_reset(&plan->plan, a, sizeof a)) {
+            printf("  %s\n", a);
+        }
+        printf("  five_hour_permille=%d\n", volc_view_plan_permille(&plan->plan));
+    }
+
+    printf("  balance: seq=%u status=%s has_data=%d age_ms=%" PRId64 "\n",
+           (unsigned)balance->seq, volc_status_text(balance->status),
+           balance->balance.has_data ? 1 : 0,
+           age_ms_from_uptime(balance->fetched_uptime_ms));
+    if (balance->balance.has_data) {
+        if (volc_view_balance_line(&balance->balance, a, sizeof a)) {
+            printf("  %s\n", a);
+        }
+        if (volc_view_balance_detail(&balance->balance, b, sizeof b)) {
+            printf("  %s\n", b);
+        }
+    }
+    return 0;
+}
+
 static int cmd_heap(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -193,7 +269,7 @@ static int cmd_heap(int argc, char **argv) {
 
 static int cmd_page(int argc, char **argv) {
     if (argc != 2) {
-        printf("usage: page <0|1|2|3>  (0=Status, 1=Weather, 2=Usage, 3=Quote)\n");
+        printf("usage: page <0|1|2|3|4>  (0=Status, 1=Weather, 2=Usage, 3=Quote, 4=Volcengine)\n");
         return 1;
     }
 
@@ -285,9 +361,14 @@ static const esp_console_cmd_t s_commands[] = {
     },
     {
         .command = "page",
-        .help = "Switch product page: page <0|1|2|3> (0=Status, 1=Weather, 2=Usage, 3=Quote).",
-        .hint = "<0|1|2|3>",
+        .help = "Switch product page: page <0|1|2|3|4> (4=Volcengine).",
+        .hint = "<0|1|2|3|4>",
         .func = cmd_page,
+    },
+    {
+        .command = "volc",
+        .help = "Print Agent Plan and account balance records with formatted page text.",
+        .func = cmd_volc,
     },
     {
         .command = "export",

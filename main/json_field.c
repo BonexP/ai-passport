@@ -555,6 +555,10 @@ bool json_field_string(const char *doc, const char *path, char *out, size_t cap)
     return true;
 }
 
+bool json_field_exists(const char *doc, const char *path) {
+    return find_value(doc, path) != NULL;
+}
+
 bool json_field_number(const char *doc, const char *path, double *out) {
     if (out == NULL) {
         return false;

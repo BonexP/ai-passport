@@ -30,6 +30,13 @@ SECRET_PATTERNS = {
     # 文档里打码的示例（rc-****）与模板占位（rc-YOUR_KEY_HERE）带非字母数字字符，
     # 也不会命中；真实 key 一旦被提交，静态门禁必须红。
     "AMD API key": re.compile(r"(?<![A-Za-z0-9_-])rc-[A-Za-z0-9]{20,}"),
+    # 火山引擎管控面 Access Key：形如 "AKLT" 后跟一长串字母数字（区别于上面的
+    # AMD 用量 key）。它明文进本地头文件与固件 .rodata，一旦被提交就等于把账户
+    # 读权限交出去，所以按"只认字形、不认权限"拦：真实 AK 在版本库里必须红。
+    # 假阳性边界：前置断言挡掉标识符内部的字面 AKLT（如 WAKLT…）；模板占位
+    # （AKLT-YOUR-AK-HERE）在 AKLT 后是连字符、文档里的短示例不足 16 个字母
+    # 数字，都不命中，所以占位串可以照常写在模板里。
+    "Volcengine access key": re.compile(r"(?<![A-Za-z0-9_-])AKLT[A-Za-z0-9]{16,}"),
 }
 ROOT_MARKDOWN_ALLOWLIST = {
     "AGENTS.md",

@@ -12,8 +12,8 @@
 #include "usage_source.h"
 #include "wifi_profile.h"
 
-// 解析 page 命令的单个参数。只接受 "0"、"1"、"2"、"3"
-// （Status/Weather/Usage/Quote）。
+// 解析 page 命令的单个参数。接受 "0"、"1"、"2"、"3"、"4"
+// （Status/Weather/Usage/Quote/Volcengine）。
 bool diag_page_arg_parse(const char *arg, page_id_t *out);
 
 // 解析 net refresh 的可选参数：

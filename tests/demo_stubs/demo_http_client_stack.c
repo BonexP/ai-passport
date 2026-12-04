@@ -15,6 +15,15 @@ static size_t                      s_offset;
 static int                         s_reads;
 static int                         s_init_count;
 static int                         s_cleanup_count;
+static esp_http_client_method_t    s_method;
+static int                         s_open_write_len;
+static int                         s_write_calls;
+static int                         s_write_overflow;
+
+// 已发送的请求体。P6 的套餐调用只有 "{}"，1 KB 足够；超出部分计入溢出计数。
+#define DEMO_HTTP_BODY_MAX 1024
+static char s_request_body[DEMO_HTTP_BODY_MAX];
+static size_t s_request_body_len;
 
 // 供测试直接构造句柄指针；不需要真实资源。
 static int s_handle_token;
@@ -39,6 +48,12 @@ void demo_http_client_reset(void) {
     s_reads = 0;
     s_init_count = 0;
     s_cleanup_count = 0;
+    s_method = HTTP_METHOD_GET;
+    s_open_write_len = 0;
+    s_write_calls = 0;
+    s_write_overflow = 0;
+    s_request_body_len = 0;
+    s_request_body[0] = '\0';
     memset(s_headers, 0, sizeof s_headers);
     s_header_count = 0;
     s_header_overflow = 0;
@@ -91,6 +106,7 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *co
     s_init_count++;
     if (config != NULL) {
         s_config = *config;
+        s_method = config->method;
     }
     return (esp_http_client_handle_t)&s_handle_token;
 }
@@ -159,10 +175,55 @@ int demo_http_client_header_overflow(void) {
 
 esp_err_t esp_http_client_open(esp_http_client_handle_t client, int write_len) {
     (void)client;
-    (void)write_len;
+    s_open_write_len = write_len;
     s_offset = 0;
     s_reads = 0;
     return s_scenario.open_error;
+}
+
+// 真实实现按 open() 的 write_len 发请求体；桩只记录字节，用于断言方法+体的配对。
+int esp_http_client_write(esp_http_client_handle_t client, const char *buffer, int len) {
+    (void)client;
+    s_write_calls++;
+    if (s_scenario.write_error != ESP_OK) {
+        return -1;
+    }
+    if (buffer == NULL || len <= 0) {
+        return 0;
+    }
+    size_t take = (size_t)len;
+    if (s_request_body_len + take >= DEMO_HTTP_BODY_MAX) {
+        take = DEMO_HTTP_BODY_MAX - 1 - s_request_body_len;
+        s_write_overflow++;
+    }
+    memcpy(s_request_body + s_request_body_len, buffer, take);
+    s_request_body_len += take;
+    s_request_body[s_request_body_len] = '\0';
+    return len;
+}
+
+const char *demo_http_client_method_name(void) {
+    return s_method == HTTP_METHOD_POST ? "POST" : "GET";
+}
+
+int demo_http_client_open_write_len(void) {
+    return s_open_write_len;
+}
+
+int demo_http_client_write_calls(void) {
+    return s_write_calls;
+}
+
+const char *demo_http_client_request_body(void) {
+    return s_request_body;
+}
+
+size_t demo_http_client_request_body_len(void) {
+    return s_request_body_len;
+}
+
+int demo_http_client_body_overflow(void) {
+    return s_write_overflow;
 }
 
 // 真实实现会在收到响应头时回调 event_handler；这里用场景里的 content_type 模拟一次。

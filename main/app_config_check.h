@@ -32,6 +32,7 @@ typedef enum {
     APP_CONFIG_ISSUE_QUOTE_DUPLICATE, // symbol 与前面某条重复
     APP_CONFIG_ISSUE_QUOTE_OVERFLOW,  // 条数超过 APP_CONFIG_QUOTE_MAX
     APP_CONFIG_ISSUE_AMD_KEY_INVALID, // key 非空但含不可打印字符或超出长度上限
+    APP_CONFIG_ISSUE_VOLC_CREDENTIALS, // 火山 AK/SK 只配了一个、空串、含不可打印字符或超长
 } app_config_issue_code_t;
 
 typedef struct {
@@ -50,6 +51,22 @@ size_t app_config_check(const app_config_wifi_t *wifi, size_t wifi_count,
 // 没配（NULL）是合法且最常见的形态，页面自己会显示 Key not configured。
 // 空串或含不可打印字符才是问题。key 可为 NULL。
 bool app_config_amd_key_valid(const char *key);
+
+// 火山引擎 AK/SK 的形态。管控面凭据比 AMD 用量 key 权力大得多，所以只接受
+// "两个都在且格式合法"或"两个都缺失"；只配一个算非法构建。
+typedef enum {
+    VOLC_CREDENTIAL_ABSENT = 0, // 两个都没配：合法构建形态（CI 就是这样）
+    VOLC_CREDENTIAL_PRESENT,    // 两个都在、长度合法、均为可打印 ASCII
+    VOLC_CREDENTIAL_INVALID,    // 只配了一个、任一是空串/不可打印/超长
+} volc_credential_state_t;
+
+// AK 形如 "AKLT..."，长度几十字节；SK 长度不固定。两个上限都给足余量，
+// 超过几乎一定是把别的东西粘进来了。
+#define APP_CONFIG_VOLC_AK_MAX 64
+#define APP_CONFIG_VOLC_SK_MAX 128
+
+// 一次判定两个凭据的形态。ak/sk 均可为 NULL。
+volc_credential_state_t app_config_volc_credentials_state(const char *ak, const char *sk);
 
 // 问题码 → 一句 ASCII 说明（日志用）。未知码返回 "unknown"。
 const char *app_config_issue_text(app_config_issue_code_t code);

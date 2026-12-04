@@ -3,12 +3,15 @@
 // 本机存在 app_config.local.h 时表内容由开发者决定，所以这里只断言"结构自洽"：
 // 计数与指针一致、字段在 profile 的容量内、坐标合法、标的符号不重复。
 // 没有本地文件时（CI）走 Wi-Fi 表为空的路径，同样必须自洽。
+// 火山 AK/SK 只断言访问器的取值形态（缺段为 NULL、非 NULL 时为可打印串），
+// 成对与否由 app_config_check 判，见 tests/test_app_config_check.c。
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "app_config.h"
+#include "app_config_check.h" // 只借用 AK/SK 的上限常量，不链接自检实现
 
 static size_t bounded_len(const char *s, size_t cap) {
     size_t n = 0;
@@ -83,9 +86,40 @@ static void test_quote_table_is_self_consistent(void) {
     }
 }
 
+// ---- 火山 AK/SK 访问器 ----
+//
+// 本机有没有 app_config.local.h、里面写没写这一段，都不影响访问器的契约：
+// 缺段返回 NULL，空串与非空串都原样返回。所以这里不假设任何具体内容，只断言
+// "取值稳定"与"返回的是普通可打印 C 串"。"两个都在/都缺/只配一个/空串/
+// 不可打印/超长"的形态判定属于 app_config_volc_credentials_state()，用例在
+// test_app_config_check.c，那里可以用构造的入参覆盖全部六种形态。
+static void test_volc_accessors_return_stable_plain_strings(void) {
+    const char *ak = app_config_volc_ak();
+    const char *sk = app_config_volc_sk();
+
+    // 编译期常量：设备上不会重新分配，重复取到的必须是同一个指针。
+    assert(app_config_volc_ak() == ak);
+    assert(app_config_volc_sk() == sk);
+
+    // 两个都缺是 CI 与全新 checkout 的形态；此时面板按 Not configured 处理。
+    if (ak == NULL && sk == NULL) return;
+
+    // 任一非 NULL 的值都是宏的原样展开：只有可打印 ASCII 才拼得进 V4 签名的
+    // Authorization 头。写坏的多行粘贴或二进制片段会在这里先露头。
+    if (ak != NULL) {
+        assert(bounded_len(ak, APP_CONFIG_VOLC_AK_MAX) < APP_CONFIG_VOLC_AK_MAX);
+        assert(ascii_printable(ak));
+    }
+    if (sk != NULL) {
+        assert(bounded_len(sk, APP_CONFIG_VOLC_SK_MAX) < APP_CONFIG_VOLC_SK_MAX);
+        assert(ascii_printable(sk));
+    }
+}
+
 int main(void) {
     test_wifi_table_is_self_consistent();
     test_quote_table_is_self_consistent();
+    test_volc_accessors_return_stable_plain_strings();
     puts("app config tests: PASS");
     return 0;
 }
