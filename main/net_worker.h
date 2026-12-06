@@ -19,11 +19,14 @@
 #include "esp_err.h"
 
 // 数据源编号。顺序即同一轮里的抢占顺序：天气在前，因为它是既有功能，
-// 用量是新增的，没有理由让它抢走天气的刷新时机。
+// 用量是新增的，没有理由让它抢走天气的刷新时机。P6 的两个管控面源排在最后：
+// 它们只是监控读数，没有理由抢在天气/用量/行情前面。
 typedef enum {
     NET_SOURCE_WEATHER = 0,
     NET_SOURCE_USAGE,
-    NET_SOURCE_QUOTE,   // P3 行情：60 秒间隔，仅行情页可见时取数
+    NET_SOURCE_QUOTE,    // P3 行情：60 秒间隔，仅行情页可见时取数
+    NET_SOURCE_PLAN,     // P6 火山引擎 AgentPlan 额度：10 分钟，仅 Volcengine 页可见
+    NET_SOURCE_BALANCE,  // P6 火山引擎账户余额：10 分钟，仅 Volcengine 页可见
     NET_SOURCE_COUNT,
 } net_source_id_t;
 

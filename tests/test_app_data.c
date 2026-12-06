@@ -60,6 +60,11 @@ static void test_init_clears_and_marks_uptime_unknown(void) {
     assert(!f.bus.data.weather.stale);
     assert(f.bus.data.weather.fetched_uptime_ms == -1);
     assert(f.bus.data.weather.place[0] == '\0');
+    // P6 的两个新记录同样以 -1 表示"本次开机还没取过数"。
+    assert(f.bus.data.plan.fetched_uptime_ms == -1);
+    assert(!f.bus.data.plan.plan.has_data);
+    assert(f.bus.data.balance.fetched_uptime_ms == -1);
+    assert(!f.bus.data.balance.balance.has_data);
     assert(f.counter.locks == 0); // init 不需要临界区
 }
 
@@ -154,6 +159,103 @@ static void test_null_arguments_are_safe(void) {
     assert(f.counter.locks == 0); // 非法调用不该碰锁
 }
 
+
+// P6：两个新记录与用量/行情共用一套"整体覆盖 + bus 维护 seq"规则。
+static void test_plan_publish_copies_and_owns_the_sequence(void) {
+    fixture_t f;
+    fixture_init(&f);
+
+    plan_record_t next;
+    memset(&next, 0, sizeof next);
+    next.seq = 999; // 调用方写的序号被忽略
+    next.fetched_epoch = 1767225600;
+    next.fetched_uptime_ms = 5000;
+    next.status = VOLC_STATUS_OK;
+    next.plan.has_data = true;
+    strcpy(next.plan.plan_type, "Large");
+    next.plan.five_hour.has_data = true;
+    next.plan.five_hour.used_1e2 = 1250;
+    next.plan.five_hour.quota_1e2 = 5000;
+
+    app_data_publish_plan(&f.bus, &next);
+    assert(f.counter.locks == 1);
+    assert(f.counter.unlocks == 1);
+
+    app_data_t got;
+    app_data_read(&f.bus, &got);
+    assert(got.plan.seq == 1);
+    assert(got.plan.status == VOLC_STATUS_OK);
+    assert(got.plan.plan.has_data);
+    assert(strcmp(got.plan.plan.plan_type, "Large") == 0);
+    assert(got.plan.plan.five_hour.used_1e2 == 1250);
+    assert(got.plan.plan.five_hour.quota_1e2 == 5000);
+
+    // 第二次发布：seq 递增，内容整体替换。
+    plan_record_t failure;
+    memset(&failure, 0, sizeof failure);
+    failure.fetched_uptime_ms = -1;
+    failure.status = VOLC_STATUS_KEY_REJECTED;
+    app_data_publish_plan(&f.bus, &failure);
+    assert(f.bus.data.plan.seq == 2);
+    assert(!f.bus.data.plan.plan.has_data);
+}
+
+static void test_balance_publish_copies_and_owns_the_sequence(void) {
+    fixture_t f;
+    fixture_init(&f);
+
+    balance_record_t next;
+    memset(&next, 0, sizeof next);
+    next.seq = 7;
+    next.fetched_epoch = 1767225600;
+    next.fetched_uptime_ms = 6000;
+    next.status = VOLC_STATUS_OK;
+    next.balance.has_data = true;
+    next.balance.available_cents = 7701;
+    next.balance.cash_cents = 8301;
+    next.balance.arrears_cents = 0;
+    next.balance.has_currency = true;
+    strcpy(next.balance.currency, "CNY");
+
+    app_data_publish_balance(&f.bus, &next);
+    app_data_t got;
+    app_data_read(&f.bus, &got);
+    assert(got.balance.seq == 1);
+    assert(got.balance.balance.has_data);
+    assert(got.balance.balance.available_cents == 7701);
+    assert(got.balance.balance.cash_cents == 8301);
+    assert(got.balance.balance.has_currency);
+    assert(strcmp(got.balance.balance.currency, "CNY") == 0);
+    assert(f.counter.locks == 2); // publish + read
+    assert(f.counter.unlocks == 2);
+
+    // 失败只改 status 的约定由写者负责；bus 只做整体覆盖，这里验证覆盖生效。
+    balance_record_t failure = next;
+    failure.status = VOLC_STATUS_UNAVAILABLE;
+    app_data_publish_balance(&f.bus, &failure);
+    app_data_read(&f.bus, &got);
+    assert(got.balance.status == VOLC_STATUS_UNAVAILABLE);
+    assert(got.balance.balance.available_cents == 7701); // 写者把数字带上了
+    assert(got.balance.seq == 2);
+}
+
+static void test_new_records_ignore_null_arguments(void) {
+    fixture_t f;
+    fixture_init(&f);
+
+    app_data_publish_plan(NULL, NULL);
+    app_data_publish_balance(NULL, NULL);
+    plan_record_t plan;
+    memset(&plan, 0, sizeof plan);
+    balance_record_t balance;
+    memset(&balance, 0, sizeof balance);
+    app_data_publish_plan(NULL, &plan);
+    app_data_publish_balance(NULL, &balance);
+    app_data_publish_plan(&f.bus, NULL);
+    app_data_publish_balance(&f.bus, NULL);
+    assert(f.counter.locks == 0); // 非法调用不该碰锁
+}
+
 int main(void) {
     test_init_clears_and_marks_uptime_unknown();
     test_publish_copies_every_field();
@@ -162,6 +264,9 @@ int main(void) {
     test_publish_replaces_wholesale();
     test_stale_flag_survives_publish();
     test_null_arguments_are_safe();
+    test_plan_publish_copies_and_owns_the_sequence();
+    test_balance_publish_copies_and_owns_the_sequence();
+    test_new_records_ignore_null_arguments();
     puts("app data tests: PASS");
     return 0;
 }

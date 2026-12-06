@@ -25,6 +25,7 @@
 #include "net_snapshot_store.h"
 #include "quote_source.h"
 #include "usage_source.h"
+#include "volc_source.h"
 #include "weather_source.h"
 #include "wifi_status.h"
 #include "wifi_status_shared.h"
@@ -396,6 +397,179 @@ static bool fetch_quote_once(void) {
     return true;
 }
 
+
+// ---- 火山引擎管控面（P6） ----
+//
+// 两个源共用一套签名模块与错误信封解析，但各自调度、各自失败：套餐额度 404
+// 不代表余额也查不到，余额 429 也不该把套餐卡片清空。失败只写 status 的写法
+// 与用量/行情完全一致。
+
+static void publish_plan_status(volc_status_t status) {
+    app_data_t current;
+    app_data_read(app_data_shared(), &current);
+
+    plan_record_t next = current.plan;
+    next.status = status;
+    app_data_publish_plan(app_data_shared(), &next);
+}
+
+static void publish_balance_status(volc_status_t status) {
+    app_data_t current;
+    app_data_read(app_data_shared(), &current);
+
+    balance_record_t next = current.balance;
+    next.status = status;
+    app_data_publish_balance(app_data_shared(), &next);
+}
+
+// 已签名头 → net_http 的请求头表。headers 由调用方的栈数组提供，指针指向
+// volc_call_t 里的字段，生命周期覆盖整个请求。凭据只出现在 Authorization 里。
+static void volc_headers_build(const volc_call_t *call, net_http_header_t headers[4],
+                               size_t *count) {
+    size_t n = 0;
+    headers[n++] = (net_http_header_t){"X-Date", call->sign.x_date};
+    if (call->has_body) {
+        headers[n++] = (net_http_header_t){"Content-Type", call->content_type};
+        headers[n++] = (net_http_header_t){"X-Content-Sha256", call->sign.content_sha256};
+    }
+    headers[n++] = (net_http_header_t){"Authorization", call->sign.authorization};
+    *count = n;
+}
+
+// 取一次套餐额度。返回 true 表示已成功解析并发布，调度据此清零退避。
+static bool fetch_plan_once(void) {
+    const char *ak = app_config_volc_ak();
+    const char *sk = app_config_volc_sk();
+    // 第二个闸：调用方本应已经把该源设为不可见，但状态值也要落地，
+    // 否则页面分不清"没配凭据"和"还没取过"。
+    if (ak == NULL || sk == NULL || ak[0] == '\0' || sk[0] == '\0') {
+        publish_plan_status(VOLC_STATUS_NO_KEY);
+        return false;
+    }
+
+    volc_call_t call;
+    memset(&call, 0, sizeof call);
+    if (!volc_plan_call_build(ak, sk, app_time_now(), &call)) {
+        // 组装失败只可能是输入形状不对（凭据超长、时间不可信）：不归咎于服务端。
+        ESP_LOGW(TAG, "套餐请求组装失败");
+        publish_plan_status(VOLC_STATUS_BAD_BODY);
+        return false;
+    }
+
+    net_http_header_t headers[4];
+    size_t header_count = 0;
+    volc_headers_build(&call, headers, &header_count);
+
+    size_t len = 0;
+    int status = 0;
+    const net_http_request_t req = {
+        .url = call.url,
+        .headers = headers,
+        .header_count = header_count,
+        .method = call.method,
+        .req_body = call.has_body ? call.body : NULL,
+        .req_body_len = call.has_body ? call.body_len : 0,
+        .body = s_body,
+        .body_cap = sizeof s_body,
+        .body_len = &len,
+        .status_out = &status,
+        .timeout_ms = NET_HTTP_TIMEOUT_MS,
+    };
+
+    const http_result_t result = net_http_get_ex(&req);
+    if (result != HTTP_RESULT_OK) {
+        // 非 2xx 的响应体可能带 ResponseMetadata.Error.Code：先看体再看状态码，
+        // 否则"没订阅套餐"和"凭据被拒"会被同一句"响应异常"吞掉。
+        ESP_LOGW(TAG, "套餐请求失败: result=%d status=%d len=%u", (int)result, status,
+                 (unsigned)len);
+        publish_plan_status(volc_classify(result, status, s_body));
+        return false;
+    }
+
+    plan_state_t parsed;
+    if (!volc_parse_plan(s_body, &parsed)) {
+        ESP_LOGW(TAG, "套餐报文无法解析（%u 字节）", (unsigned)len);
+        publish_plan_status(VOLC_STATUS_BAD_BODY);
+        return false;
+    }
+
+    plan_record_t next;
+    memset(&next, 0, sizeof next);
+    next.plan = parsed;
+    next.status = VOLC_STATUS_OK;
+    next.fetched_epoch = (int32_t)app_time_now();
+    next.fetched_uptime_ms = uptime_ms();
+    app_data_publish_plan(app_data_shared(), &next);
+
+    ESP_LOGI(TAG, "套餐额度已更新: %s 5h=%ld/100", parsed.plan_type,
+             (long)parsed.five_hour.used_1e2);
+    return true;
+}
+
+// 取一次账户余额。与套餐同构，只是 GET、无请求体。
+static bool fetch_balance_once(void) {
+    const char *ak = app_config_volc_ak();
+    const char *sk = app_config_volc_sk();
+    if (ak == NULL || sk == NULL || ak[0] == '\0' || sk[0] == '\0') {
+        publish_balance_status(VOLC_STATUS_NO_KEY);
+        return false;
+    }
+
+    volc_call_t call;
+    memset(&call, 0, sizeof call);
+    if (!volc_balance_call_build(ak, sk, app_time_now(), &call)) {
+        ESP_LOGW(TAG, "余额请求组装失败");
+        publish_balance_status(VOLC_STATUS_BAD_BODY);
+        return false;
+    }
+
+    net_http_header_t headers[4];
+    size_t header_count = 0;
+    volc_headers_build(&call, headers, &header_count);
+
+    size_t len = 0;
+    int status = 0;
+    const net_http_request_t req = {
+        .url = call.url,
+        .headers = headers,
+        .header_count = header_count,
+        .method = call.method,
+        .req_body = NULL,
+        .req_body_len = 0,
+        .body = s_body,
+        .body_cap = sizeof s_body,
+        .body_len = &len,
+        .status_out = &status,
+        .timeout_ms = NET_HTTP_TIMEOUT_MS,
+    };
+
+    const http_result_t result = net_http_get_ex(&req);
+    if (result != HTTP_RESULT_OK) {
+        ESP_LOGW(TAG, "余额请求失败: result=%d status=%d len=%u", (int)result, status,
+                 (unsigned)len);
+        publish_balance_status(volc_classify(result, status, s_body));
+        return false;
+    }
+
+    balance_state_t parsed;
+    if (!volc_parse_balance(s_body, &parsed)) {
+        ESP_LOGW(TAG, "余额报文无法解析（%u 字节）", (unsigned)len);
+        publish_balance_status(VOLC_STATUS_BAD_BODY);
+        return false;
+    }
+
+    balance_record_t next;
+    memset(&next, 0, sizeof next);
+    next.balance = parsed;
+    next.status = VOLC_STATUS_OK;
+    next.fetched_epoch = (int32_t)app_time_now();
+    next.fetched_uptime_ms = uptime_ms();
+    app_data_publish_balance(app_data_shared(), &next);
+
+    ESP_LOGI(TAG, "账户余额已更新: %ld 分", (long)parsed.available_cents);
+    return true;
+}
+
 // ---- 调度 ----
 
 // 该源此刻能不能取数。除了 net_schedule 的三个门，还有两条本模块自己的规则：
@@ -403,6 +577,12 @@ static bool fetch_quote_once(void) {
 //   2. 天气源没有地点时永远不取（URL 组不出来）。
 // 把这两条放在这里而不是塞进 net_schedule：调度器是通用的，它不认识 key 和地点。
 static bool source_gate_open(net_source_id_t id, const app_location_t *loc) {
+    if (id == NET_SOURCE_PLAN || id == NET_SOURCE_BALANCE) {
+        // 两个管控面源共用一套 AK/SK；任一缺失就不开 socket。
+        const char *ak = app_config_volc_ak();
+        const char *sk = app_config_volc_sk();
+        return ak != NULL && sk != NULL && ak[0] != '\0' && sk[0] != '\0';
+    }
     if (id == NET_SOURCE_USAGE) {
         const char *key = app_config_amd_key();
         return key != NULL && key[0] != '\0';
@@ -422,6 +602,8 @@ static bool fetch_source(net_source_id_t id, net_snapshot_store_t *store,
     case NET_SOURCE_WEATHER: return fetch_weather_once(store, loc);
     case NET_SOURCE_USAGE:   return fetch_usage_once();
     case NET_SOURCE_QUOTE:   return fetch_quote_once();
+    case NET_SOURCE_PLAN:    return fetch_plan_once();
+    case NET_SOURCE_BALANCE: return fetch_balance_once();
     case NET_SOURCE_COUNT:   break;
     }
     return false;

@@ -28,6 +28,7 @@
 #include "page_status.h"
 #include "page_usage.h"
 #include "page_quote.h"
+#include "page_volc.h"
 #include "page_weather.h"
 #include "ui_pixel.h"
 #include "wifi_profile_service.h"
@@ -216,6 +217,27 @@ static void enter_usage_page(void) {
     net_worker_request_refresh(NET_SOURCE_USAGE);
 }
 
+// 进入火山引擎页。这一页由两个管控面数据源驱动（套餐额度 + 账户余额），
+// 与天气/用量/行情页同构：页面只读快照，取数由 worker 负责。
+static void enter_volc_page(void) {
+    page_volc_build();
+    s_page = PAGE_VOLC;
+
+    if (!app_time_is_valid()) {
+        (void)app_time_start();
+    }
+
+    esp_err_t e = net_worker_start();
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "网络任务启动失败: %s", esp_err_to_name(e));
+    }
+    net_worker_set_visible(NET_SOURCE_PLAN, true);
+    net_worker_set_visible(NET_SOURCE_BALANCE, true);
+    // 进页面立即判断一次：两个源各自按自己的调度，本轮最多取一个。
+    net_worker_request_refresh(NET_SOURCE_PLAN);
+    net_worker_request_refresh(NET_SOURCE_BALANCE);
+}
+
 // 进入行情页。与天气/用量页同构，只换页面与数据源。
 static void enter_quote_page(void) {
     page_quote_build();
@@ -249,6 +271,12 @@ static void leave_product_page(page_id_t page) {
         net_worker_set_visible(NET_SOURCE_QUOTE, false);
         page_quote_destroy();
         break;
+    case PAGE_VOLC:
+        // 一页两个源：先同时关门，再拆页面。
+        net_worker_set_visible(NET_SOURCE_PLAN, false);
+        net_worker_set_visible(NET_SOURCE_BALANCE, false);
+        page_volc_destroy();
+        break;
     default:
         break; // 状态页/菜单/配网不是产品页，由调用方各自处理
     }
@@ -256,7 +284,7 @@ static void leave_product_page(page_id_t page) {
 
 // 产品页环的统一入口。调用方必须已经持有 LVGL 锁。
 //
-// 这里把原来"状态↔天气"的两页特例收成一个函数：三页之后特例会变成六个分支，
+// 这里把原来"状态↔天气"的两页特例收成一个函数：多页之后特例会变成成对分支，
 // 每加一页就翻倍。顺序与装箱都在 page_ring（纯逻辑、有主机测试）里。
 static void page_switch(page_id_t target) {
     if (target == s_page) {
@@ -283,6 +311,9 @@ static void page_switch(page_id_t target) {
         break;
     case PAGE_QUOTE:
         enter_quote_page();
+        break;
+    case PAGE_VOLC:
+        enter_volc_page();
         break;
     default:
         // 环里不该出现别的页；不改状态是这里唯一安全的处理。
@@ -311,6 +342,8 @@ const char *diag_page_name(page_id_t page) {
         return "usage";
     case PAGE_QUOTE:
         return "quote";
+    case PAGE_VOLC:
+        return "volc";
     case PAGE_MENU:
         return "menu";
     case PAGE_DEMO:
@@ -332,7 +365,7 @@ bool diag_services_paused(void) {
 
 bool diag_page_switch(page_id_t target, char *err, size_t cap) {
     if (target != PAGE_STATUS && target != PAGE_WEATHER && target != PAGE_USAGE &&
-        target != PAGE_QUOTE) {
+        target != PAGE_QUOTE && target != PAGE_VOLC) {
         diag_set_err(err, cap, "target page is not a product page");
         return false;
     }
@@ -340,7 +373,7 @@ bool diag_page_switch(page_id_t target, char *err, size_t cap) {
     // 真正的判定在锁内再做一次：s_page 由按键任务在锁内改写，只有锁内读到的
     // 才是与 page_switch 一致的那份状态。
     if (s_page != PAGE_STATUS && s_page != PAGE_WEATHER && s_page != PAGE_USAGE &&
-        s_page != PAGE_QUOTE) {
+        s_page != PAGE_QUOTE && s_page != PAGE_VOLC) {
         diag_set_err(err, cap, "current page is not a product page");
         return false;
     }
@@ -351,7 +384,7 @@ bool diag_page_switch(page_id_t target, char *err, size_t cap) {
 
     bool ok = true;
     if (s_page != PAGE_STATUS && s_page != PAGE_WEATHER && s_page != PAGE_USAGE &&
-        s_page != PAGE_QUOTE) {
+        s_page != PAGE_QUOTE && s_page != PAGE_VOLC) {
         // 复核：从快速判断到这里之间，用户可能已经长按进了配网/菜单。
         diag_set_err(err, cap, "current page is not a product page");
         ok = false;
@@ -380,7 +413,8 @@ static void process_input(const input_event_t *input) {
 
     if (route == ROUTE_TO_STATUS) {
         if (!bsp_lvgl_lock(500)) return;
-        if (s_page == PAGE_WEATHER || s_page == PAGE_USAGE || s_page == PAGE_QUOTE) {
+        if (s_page == PAGE_WEATHER || s_page == PAGE_USAGE || s_page == PAGE_QUOTE ||
+            s_page == PAGE_VOLC) {
             // 长按 OK 从任一产品页回状态页：统一走 page_switch，
             // 免得每加一页就在这里多一个分支、并忘了关掉该页的数据源。
             page_switch(PAGE_STATUS);
@@ -433,6 +467,17 @@ static void process_input(const input_event_t *input) {
         net_worker_request_refresh(NET_SOURCE_QUOTE);
         if (bsp_lvgl_lock(500)) {
             page_quote_refresh();
+            bsp_lvgl_unlock();
+        }
+        return;
+    }
+
+    // Volcengine 页一页两个源：OK 一次把两个都排队，worker 下一轮各取一个。
+    if (route == ROUTE_REFRESH_VOLC) {
+        net_worker_request_refresh(NET_SOURCE_PLAN);
+        net_worker_request_refresh(NET_SOURCE_BALANCE);
+        if (bsp_lvgl_lock(500)) {
+            page_volc_refresh();
             bsp_lvgl_unlock();
         }
         return;
@@ -643,6 +688,23 @@ static void log_config_self_check(void) {
                                     : "configured");
     if (!app_config_amd_key_valid(amd_key)) {
         ESP_LOGW(TAG, "AMD key: %s", app_config_issue_text(APP_CONFIG_ISSUE_AMD_KEY_INVALID));
+    }
+
+    // 火山 AK/SK 只报形态（absent / present / invalid），绝不打值。
+    // 半个凭据签不了任何东西，自检把它和"两个都没配"分开报，避免误以为功能坏了。
+    const volc_credential_state_t volc_state =
+        app_config_volc_credentials_state(app_config_volc_ak(), app_config_volc_sk());
+    switch (volc_state) {
+    case VOLC_CREDENTIAL_ABSENT:
+        ESP_LOGI(TAG, "Volcengine credentials: not configured");
+        break;
+    case VOLC_CREDENTIAL_PRESENT:
+        ESP_LOGI(TAG, "Volcengine credentials: configured");
+        break;
+    case VOLC_CREDENTIAL_INVALID:
+        ESP_LOGW(TAG, "Volcengine credentials: %s",
+                 app_config_issue_text(APP_CONFIG_ISSUE_VOLC_CREDENTIALS));
+        break;
     }
 
     app_config_issue_t issues[APP_CONFIG_ISSUE_MAX];

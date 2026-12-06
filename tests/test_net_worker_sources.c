@@ -38,6 +38,13 @@ static const char *s_amd_key;
 
 const char *app_config_amd_key(void) { return s_amd_key; }
 
+// P6：火山管控面凭据的替身。两个都缺 = 源门禁关闭；只配一个也算关闭。
+static const char *s_volc_ak;
+static const char *s_volc_sk;
+
+const char *app_config_volc_ak(void) { return s_volc_ak; }
+const char *app_config_volc_sk(void) { return s_volc_sk; }
+
 // P3 行情：本文件测用量/天气的多源隔离，不测行情。自选表返回 0，
 // 行情源门禁虽开但映射不到任何代码，不会调用 net_http_get_ex（它的断言只认用量头）。
 size_t app_config_quote_count(void) { return 0; }
@@ -88,29 +95,66 @@ static const char USAGE_BODY[] =
     "\"daily_reset_at\":\"2026-11-12T00:00:00+08:00\","
     "\"today\":{\"requests\":42,\"errors\":3,\"total_tokens\":180600}}";
 
-http_result_t net_http_get_ex(const net_http_request_t *req) {
-    s_usage_calls++;
-    assert(req != NULL);
-    // 用量路径必须带 Authorization，否则这个功能根本不成立。
-    assert(req->header_count >= 1);
-    assert(req->status_out != NULL);
+// P6：套餐调用是本项目唯一带方法 + 请求体的源。用 (method, url) 区分三种请求，
+// 各自计数，才能断言"缺凭据时零 socket"与"两个源分轮取数"。
+static int           s_plan_calls;
+static int           s_balance_calls;
 
+static http_result_t s_plan_result = HTTP_RESULT_OK;
+static int           s_plan_status = 200;
+static const char   *s_plan_body;
+static size_t        s_plan_body_len;
+static http_result_t s_balance_result = HTTP_RESULT_OK;
+static int           s_balance_status = 200;
+static const char   *s_balance_body;
+static size_t        s_balance_body_len;
+
+// 文档里的代表性响应（压缩成一行）：AFP 的 Quota/Used 是字符串，ResetTime 是毫秒整数。
+static const char PLAN_BODY[] =
+    "{\"ResponseMetadata\":{\"RequestId\":\"r1\",\"Action\":\"GetAFPUsage\","
+    "\"Version\":\"2024-01-01\",\"Service\":\"ark\",\"Region\":\"cn-beijing\"},"
+    "\"Result\":{\"PlanType\":\"Large\","
+    "\"AFPFiveHour\":{\"Quota\":\"50.0\",\"Used\":\"12.5\","
+    "\"SubscribeTime\":1778788800000,\"ResetTime\":1778806800000},"
+    "\"AFPDaily\":{\"Quota\":\"100.0\",\"Used\":\"22.5\","
+    "\"SubscribeTime\":1778716800000,\"ResetTime\":1778803200000},"
+    "\"AFPWeekly\":{\"Quota\":\"500.0\",\"Used\":\"150.0\","
+    "\"SubscribeTime\":1778457600000,\"ResetTime\":1779062400000},"
+    "\"AFPMonthly\":{\"Quota\":\"2000.0\",\"Used\":\"850.5\","
+    "\"SubscribeTime\":1777939200000,\"ResetTime\":1780531200000}}}";
+
+static const char BALANCE_BODY[] =
+    "{\"ResponseMetadata\":{\"RequestId\":\"r2\",\"Action\":\"QueryBalanceAcct\","
+    "\"Version\":\"2022-01-01\",\"Service\":\"billing\"},"
+    "\"Result\":{\"AccountID\":210000000,\"ArrearsBalance\":\"1.01\","
+    "\"AvailableBalance\":\"77.01\",\"CashBalance\":\"83.01\","
+    "\"CreditLimit\":\"0.01\",\"FreezeAmount\":\"5.01\"}}";
+
+static const char KEY_REJECTED_BODY[] =
+    "{\"ResponseMetadata\":{\"Error\":{\"Code\":\"InvalidAccessKey\","
+    "\"Message\":\"invalid ak\"}}}";
+static const char CLOCK_SKEW_BODY[] =
+    "{\"ResponseMetadata\":{\"Error\":{\"Code\":\"InvalidTimestamp\","
+    "\"Message\":\"expired\"}}}";
+static const char NO_PLAN_BODY[] =
+    "{\"ResponseMetadata\":{\"Error\":{\"Code\":\"ResourceNotFound.Plan\","
+    "\"Message\":\"no personal plan\"}}}";
+
+// 把"桩给出的结局 + 报文"按 net_http 的契约写回请求缓冲。
+static http_result_t deliver(http_result_t result, int status, const char *body,
+                             size_t body_len, const net_http_request_t *req) {
     if (req->body_len != NULL) {
         *req->body_len = 0;
     }
     if (req->status_out != NULL) {
-        *req->status_out = s_ex_status;
+        *req->status_out = status;
     }
-    if (s_ex_result == HTTP_RESULT_OK && s_ex_body_valid && req->body != NULL &&
-        req->body_cap > 0) {
-        const char *body = s_ex_custom_body != NULL ? s_ex_custom_body : USAGE_BODY;
-        const size_t n = s_ex_custom_body != NULL ? s_ex_custom_len : sizeof USAGE_BODY - 1;
-        if (n < req->body_cap) {
-            memcpy(req->body, body, n);
-            req->body[n] = '\0';
-            if (req->body_len != NULL) *req->body_len = n;
+    if (result == HTTP_RESULT_OK && body != NULL && req->body != NULL && req->body_cap > 0) {
+        if (body_len < req->body_cap) {
+            memcpy(req->body, body, body_len);
+            req->body[body_len] = '\0';
+            if (req->body_len != NULL) *req->body_len = body_len;
         } else {
-            // 与真实 net_http_get_ex 一致：放不下的部分丢弃，并报告截断。
             const size_t accepted = req->body_cap - 1;
             memcpy(req->body, body, accepted);
             req->body[accepted] = '\0';
@@ -118,7 +162,42 @@ http_result_t net_http_get_ex(const net_http_request_t *req) {
             return HTTP_RESULT_TRUNCATED;
         }
     }
-    return s_ex_result;
+    return result;
+}
+
+http_result_t net_http_get_ex(const net_http_request_t *req) {
+    assert(req != NULL);
+    // 三条带认证的链路都必须给 Authorization 与状态码出口。
+    assert(req->header_count >= 1);
+    assert(req->status_out != NULL);
+
+    const bool is_plan = req->method != NULL && strcmp(req->method, "POST") == 0;
+    const bool is_balance =
+        !is_plan && req->url != NULL && strstr(req->url, "billing") != NULL;
+
+    if (is_plan) {
+        s_plan_calls++;
+        // 套餐签名覆盖请求体，体必须是恰好 {} 的两个字节。
+        assert(req->req_body != NULL && req->req_body_len == 2);
+        assert(strcmp(req->req_body, "{}") == 0);
+        return deliver(s_plan_result, s_plan_status, s_plan_body, s_plan_body_len, req);
+    }
+    if (is_balance) {
+        s_balance_calls++;
+        // 余额是 GET：不能带请求体。
+        assert(req->req_body == NULL);
+        return deliver(s_balance_result, s_balance_status, s_balance_body,
+                       s_balance_body_len, req);
+    }
+
+    s_usage_calls++;
+    return deliver(s_ex_result, s_ex_status,
+                   s_ex_body_valid ? (s_ex_custom_body != NULL ? s_ex_custom_body : USAGE_BODY)
+                                   : NULL,
+                   s_ex_body_valid ? (s_ex_custom_body != NULL ? s_ex_custom_len
+                                                               : sizeof USAGE_BODY - 1)
+                                   : 0,
+                   req);
 }
 
 http_result_t net_http_get(const char *url, char *body, size_t body_cap, size_t *body_len,
@@ -166,6 +245,20 @@ static void reset_all(void) {
     s_ex_custom_len = 0;
     s_amd_key = TEST_KEY_PRESENT;
     s_time_valid = true;
+
+    // P6：默认两个凭据都在、两个调用都成功，用例按需改坏其中一路。
+    s_volc_ak = "AK_TEST_ACCESS_KEY";
+    s_volc_sk = "SK_TEST_SECRET_KEY_0123456789";
+    s_plan_calls = 0;
+    s_balance_calls = 0;
+    s_plan_result = HTTP_RESULT_OK;
+    s_plan_status = 200;
+    s_plan_body = PLAN_BODY;
+    s_plan_body_len = sizeof PLAN_BODY - 1;
+    s_balance_result = HTTP_RESULT_OK;
+    s_balance_status = 200;
+    s_balance_body = BALANCE_BODY;
+    s_balance_body_len = sizeof BALANCE_BODY - 1;
 }
 
 // 构造一份与真实接口同形、但大于旧 4 KB 缓冲的用量报文。
@@ -498,6 +591,210 @@ static void test_large_usage_body_is_not_truncated(void) {
     assert(got.usage.usage.today_requests == 42);
 }
 
+
+/* ---- P6：火山管控面两个源 ---- */
+
+static void test_volc_gate_requires_both_credentials(void) {
+    reset_all();
+    app_location_t loc = location();
+
+    s_volc_ak = NULL;
+    s_volc_sk = NULL;
+    assert(!source_gate_open(NET_SOURCE_PLAN, &loc));
+    assert(!source_gate_open(NET_SOURCE_BALANCE, &loc));
+
+    // 只有 AK：半个凭据签不了任何东西，门也必须关着。
+    s_volc_ak = "AK_TEST_ACCESS_KEY";
+    assert(!source_gate_open(NET_SOURCE_PLAN, &loc));
+    assert(!source_gate_open(NET_SOURCE_BALANCE, &loc));
+
+    s_volc_sk = "SK_TEST_SECRET_KEY_0123456789";
+    assert(source_gate_open(NET_SOURCE_PLAN, &loc));
+    assert(source_gate_open(NET_SOURCE_BALANCE, &loc));
+
+    // 空串与 NULL 等价。
+    s_volc_ak = "";
+    assert(!source_gate_open(NET_SOURCE_PLAN, &loc));
+}
+
+static void test_volc_without_credentials_opens_no_socket(void) {
+    reset_all();
+    s_volc_ak = NULL;
+    s_volc_sk = NULL;
+
+    assert(!fetch_plan_once());
+    assert(!fetch_balance_once());
+    assert(s_plan_calls == 0);
+    assert(s_balance_calls == 0);
+
+    app_data_t got;
+    app_data_read(app_data_shared(), &got);
+    assert(got.plan.status == VOLC_STATUS_NO_KEY);
+    assert(!got.plan.plan.has_data);
+    assert(got.balance.status == VOLC_STATUS_NO_KEY);
+    assert(!got.balance.balance.has_data);
+}
+
+static void test_plan_success_parses_the_documented_payload(void) {
+    reset_all();
+    assert(fetch_plan_once());
+
+    app_data_t got;
+    app_data_read(app_data_shared(), &got);
+    assert(got.plan.status == VOLC_STATUS_OK);
+    assert(got.plan.plan.has_data);
+    assert(strcmp(got.plan.plan.plan_type, "Large") == 0);
+    assert(got.plan.plan.five_hour.has_data);
+    assert(got.plan.plan.five_hour.used_1e2 == 1250);
+    assert(got.plan.plan.five_hour.quota_1e2 == 5000);
+    assert(got.plan.plan.five_hour.has_reset);
+    assert(got.plan.plan.five_hour.reset_epoch_ms == 1778806800000LL);
+    assert(got.plan.plan.daily.used_1e2 == 2250);
+    assert(got.plan.plan.weekly.used_1e2 == 15000);
+    assert(got.plan.plan.weekly.quota_1e2 == 50000);
+    assert(got.plan.plan.monthly.used_1e2 == 85050);
+    assert(got.plan.plan.monthly.quota_1e2 == 200000);
+    assert(got.plan.fetched_epoch == (int32_t)s_time_epoch);
+    assert(got.plan.seq == 1);
+}
+
+static void test_balance_success_parses_the_documented_payload(void) {
+    reset_all();
+    assert(fetch_balance_once());
+
+    app_data_t got;
+    app_data_read(app_data_shared(), &got);
+    assert(got.balance.status == VOLC_STATUS_OK);
+    assert(got.balance.balance.has_data);
+    assert(got.balance.balance.available_cents == 7701);
+    assert(got.balance.balance.cash_cents == 8301);
+    assert(got.balance.balance.arrears_cents == 101);
+    assert(got.balance.balance.has_currency == false); // 报文没给 Currency
+    assert(got.balance.seq == 1);
+}
+
+// 失败不能让已有数字消失：这是用量/行情/套餐共用的同一条语义。
+static void test_volc_failure_keeps_numbers_and_only_moves_status(void) {
+    reset_all();
+    assert(fetch_plan_once());
+    assert(fetch_balance_once());
+
+    s_plan_result = HTTP_RESULT_HTTP_STATUS;
+    s_plan_status = 401;
+    s_plan_body = KEY_REJECTED_BODY;
+    s_plan_body_len = sizeof KEY_REJECTED_BODY - 1;
+    assert(!fetch_plan_once());
+
+    app_data_t got;
+    app_data_read(app_data_shared(), &got);
+    assert(got.plan.status == VOLC_STATUS_KEY_REJECTED);
+    assert(got.plan.plan.has_data);
+    assert(got.plan.plan.five_hour.used_1e2 == 1250);
+    // 余额这一路完全没被碰到。
+    assert(got.balance.status == VOLC_STATUS_OK);
+    assert(got.balance.balance.available_cents == 7701);
+}
+
+static void test_balance_no_plan_envelope_maps_to_no_plan(void) {
+    reset_all();
+    s_balance_result = HTTP_RESULT_HTTP_STATUS;
+    s_balance_status = 404;
+    s_balance_body = NO_PLAN_BODY;
+    s_balance_body_len = sizeof NO_PLAN_BODY - 1;
+
+    assert(!fetch_balance_once());
+    app_data_t got;
+    app_data_read(app_data_shared(), &got);
+    assert(got.balance.status == VOLC_STATUS_NO_PLAN);
+    assert(!got.balance.balance.has_data);
+}
+
+static void test_plan_clock_skew_envelope_maps_to_check_clock(void) {
+    reset_all();
+    s_plan_result = HTTP_RESULT_HTTP_STATUS;
+    s_plan_status = 400;
+    s_plan_body = CLOCK_SKEW_BODY;
+    s_plan_body_len = sizeof CLOCK_SKEW_BODY - 1;
+
+    assert(!fetch_plan_once());
+    app_data_t got;
+    app_data_read(app_data_shared(), &got);
+    assert(got.plan.status == VOLC_STATUS_CHECK_CLOCK);
+}
+
+static void test_plan_bad_body_is_not_a_transport_failure(void) {
+    reset_all();
+    s_plan_result = HTTP_RESULT_OK;
+    s_plan_body = "{}";
+    s_plan_body_len = 2;
+
+    assert(!fetch_plan_once());
+    app_data_t got;
+    app_data_read(app_data_shared(), &got);
+    assert(got.plan.status == VOLC_STATUS_BAD_BODY);
+    assert(!got.plan.plan.has_data);
+}
+
+static void test_plan_truncated_is_its_own_status(void) {
+    reset_all();
+    s_plan_result = HTTP_RESULT_TRUNCATED;
+    s_plan_body = PLAN_BODY;
+    s_plan_body_len = sizeof PLAN_BODY - 1;
+
+    assert(!fetch_plan_once());
+    app_data_t got;
+    app_data_read(app_data_shared(), &got);
+    assert(got.plan.status == VOLC_STATUS_TRUNCATED);
+}
+
+// 两个管控面源互不影响退避：套餐 500 不该推进余额的退避。
+static void test_volc_sources_keep_independent_backoff(void) {
+    reset_all();
+    arm_source(NET_SOURCE_PLAN);
+    arm_source(NET_SOURCE_BALANCE);
+
+    s_plan_result = HTTP_RESULT_HTTP_STATUS;
+    s_plan_status = 500;
+    s_plan_body = NULL;
+    s_plan_body_len = 0;
+
+    const int64_t now = 1000;
+    net_schedule_begin(&s_sources[NET_SOURCE_PLAN].sched, now);
+    assert(!fetch_plan_once());
+    net_schedule_on_failure(&s_sources[NET_SOURCE_PLAN].sched, now);
+
+    assert(s_sources[NET_SOURCE_PLAN].sched.failures == 1);
+    assert(s_sources[NET_SOURCE_BALANCE].sched.failures == 0);
+    assert(s_balance_calls == 0);
+}
+
+// 两个源同时到期时，一轮仍只取一个；第二个等下一轮。
+static void test_two_volc_sources_fetch_in_separate_iterations(void) {
+    reset_all();
+    arm_source(NET_SOURCE_PLAN);
+    arm_source(NET_SOURCE_BALANCE);
+    app_location_t loc = location();
+
+    const int64_t now = 5000;
+    int fetched = 0;
+    for (size_t i = 0; i < NET_SOURCE_COUNT; i++) {
+        const net_source_id_t id = (net_source_id_t)i;
+        if (!source_gate_open(id, &loc)) continue;
+        if (!net_schedule_due(&s_sources[i].sched, now)) continue;
+
+        net_schedule_begin(&s_sources[i].sched, now);
+        assert(fetch_source(id, NULL, &loc));
+        net_schedule_on_success(&s_sources[i].sched, now);
+        fetched++;
+        break;
+    }
+    assert(fetched == 1);
+    // 套餐在余额之前，所以这一轮只可能是套餐。
+    assert(s_plan_calls == 1);
+    assert(s_balance_calls == 0);
+    assert(net_schedule_due(&s_sources[NET_SOURCE_BALANCE].sched, now + 250));
+}
+
 int main(void) {
     test_usage_gate_closed_without_a_key();
     test_weather_gate_needs_a_location();
@@ -515,6 +812,17 @@ int main(void) {
     test_out_of_range_source_id_is_ignored();
     test_success_fills_the_runtime_fields();
     test_large_usage_body_is_not_truncated();
+    test_volc_gate_requires_both_credentials();
+    test_volc_without_credentials_opens_no_socket();
+    test_plan_success_parses_the_documented_payload();
+    test_balance_success_parses_the_documented_payload();
+    test_volc_failure_keeps_numbers_and_only_moves_status();
+    test_balance_no_plan_envelope_maps_to_no_plan();
+    test_plan_clock_skew_envelope_maps_to_check_clock();
+    test_plan_bad_body_is_not_a_transport_failure();
+    test_plan_truncated_is_its_own_status();
+    test_volc_sources_keep_independent_backoff();
+    test_two_volc_sources_fetch_in_separate_iterations();
     puts("net worker sources tests: PASS");
     return 0;
 }

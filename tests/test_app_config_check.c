@@ -178,7 +178,7 @@ static void test_capacity_limit_only_truncates_the_list(void) {
 }
 
 static void test_issue_text_is_ascii_and_total(void) {
-    for (int code = APP_CONFIG_ISSUE_WIFI_FIELDS; code <= APP_CONFIG_ISSUE_QUOTE_OVERFLOW;
+    for (int code = APP_CONFIG_ISSUE_WIFI_FIELDS; code <= APP_CONFIG_ISSUE_VOLC_CREDENTIALS;
          code++) {
         const char *text = app_config_issue_text((app_config_issue_code_t)code);
         assert(text != NULL);
@@ -232,6 +232,112 @@ static void test_amd_key_unprintable_or_too_long_is_invalid(void) {
     assert(!app_config_amd_key_valid(long_key));
 }
 
+// ---- 火山 AK/SK：六种形态 ----
+//
+// 全部用构造的入参驱动判定函数，所以不依赖本机有没有 main/app_config.local.h。
+// 值一律由填充字符拼出（"形如真实 AKLT 前缀的串"也只是注释里的说法）：测试源码
+// 不能出现任何看起来像完整凭据的字面量，否则 tools/check_repo.py 会扫到本文件。
+
+static void make_volc_value(char *buf, size_t cap, size_t len, char fill) {
+    assert(cap > len);
+    for (size_t i = 0; i < len; i++) {
+        buf[i] = fill;
+    }
+    buf[len] = '\0';
+}
+
+static void test_volc_credentials_both_absent_is_a_valid_build(void) {
+    assert(app_config_volc_credentials_state(NULL, NULL) == VOLC_CREDENTIAL_ABSENT);
+}
+
+static void test_volc_credentials_both_present_is_valid(void) {
+    char ak[APP_CONFIG_VOLC_AK_MAX];
+    char sk[APP_CONFIG_VOLC_SK_MAX];
+
+    // 取"上限减一"：合法区间的下界贴近上界，边界判反了就会在这里露头。
+    make_volc_value(ak, sizeof ak, APP_CONFIG_VOLC_AK_MAX - 1, 'A');
+    make_volc_value(sk, sizeof sk, APP_CONFIG_VOLC_SK_MAX - 1, 'B');
+    assert(app_config_volc_credentials_state(ak, sk) == VOLC_CREDENTIAL_PRESENT);
+
+    // 常见长度也要覆盖：真实 SK 往往比 AK 长一截。
+    make_volc_value(ak, sizeof ak, 24, 'A');
+    make_volc_value(sk, sizeof sk, 40, 'B');
+    assert(app_config_volc_credentials_state(ak, sk) == VOLC_CREDENTIAL_PRESENT);
+}
+
+static void test_volc_credentials_half_configured_is_invalid(void) {
+    char ak[APP_CONFIG_VOLC_AK_MAX];
+    char sk[APP_CONFIG_VOLC_SK_MAX];
+
+    make_volc_value(ak, sizeof ak, 24, 'A');
+    make_volc_value(sk, sizeof sk, 40, 'B');
+
+    // 半个凭据签不了任何请求：它既不是"没配"（不能静默降级），也不是可用状态。
+    assert(app_config_volc_credentials_state(ak, NULL) == VOLC_CREDENTIAL_INVALID);
+    assert(app_config_volc_credentials_state(NULL, sk) == VOLC_CREDENTIAL_INVALID);
+}
+
+static void test_volc_credentials_empty_string_is_invalid(void) {
+    // 定义了空串说明作者以为配过了，所以判非法而不是退回 ABSENT。
+    assert(app_config_volc_credentials_state("", "sk") == VOLC_CREDENTIAL_INVALID);
+    assert(app_config_volc_credentials_state("ak", "") == VOLC_CREDENTIAL_INVALID);
+    assert(app_config_volc_credentials_state("", "") == VOLC_CREDENTIAL_INVALID);
+}
+
+static void test_volc_credentials_non_printable_is_invalid(void) {
+    char ak[APP_CONFIG_VOLC_AK_MAX];
+    char sk[APP_CONFIG_VOLC_SK_MAX];
+
+    make_volc_value(ak, sizeof ak, 24, 'A');
+    make_volc_value(sk, sizeof sk, 40, 'B');
+
+    // 控制字符（粘贴事故）、DEL、UTF-8 多字节（从文档里带出来的中文）都拒绝：
+    // 这些字节拼进 Authorization 头只会得到 SignatureDoesNotMatch。
+    ak[5] = '\t';
+    assert(app_config_volc_credentials_state(ak, sk) == VOLC_CREDENTIAL_INVALID);
+
+    make_volc_value(ak, sizeof ak, 24, 'A');
+    ak[6] = (char)0x7F;
+    assert(app_config_volc_credentials_state(ak, sk) == VOLC_CREDENTIAL_INVALID);
+
+    make_volc_value(ak, sizeof ak, 24, 'A');
+    ak[7] = (char)0xE4; // "中"的首字节
+    assert(app_config_volc_credentials_state(ak, sk) == VOLC_CREDENTIAL_INVALID);
+
+    // 对称地检查 SK 一侧，避免"只校验了 ak"的实现蒙混过关。
+    make_volc_value(ak, sizeof ak, 24, 'A');
+    make_volc_value(sk, sizeof sk, 40, 'B');
+    sk[8] = '\n';
+    assert(app_config_volc_credentials_state(ak, sk) == VOLC_CREDENTIAL_INVALID);
+}
+
+static void test_volc_credentials_over_length_is_invalid(void) {
+    char ak[APP_CONFIG_VOLC_AK_MAX + 1];
+    char sk[APP_CONFIG_VOLC_SK_MAX + 1];
+    char good_ak[APP_CONFIG_VOLC_AK_MAX];
+    char good_sk[APP_CONFIG_VOLC_SK_MAX];
+
+    make_volc_value(good_ak, sizeof good_ak, APP_CONFIG_VOLC_AK_MAX - 1, 'A');
+    make_volc_value(good_sk, sizeof good_sk, APP_CONFIG_VOLC_SK_MAX - 1, 'B');
+
+    // 恰好等于上限就判超长：自检的边界是"必须小于 MAX"。
+    make_volc_value(ak, sizeof ak, APP_CONFIG_VOLC_AK_MAX, 'A');
+    make_volc_value(sk, sizeof sk, APP_CONFIG_VOLC_SK_MAX, 'B');
+
+    assert(app_config_volc_credentials_state(ak, good_sk) == VOLC_CREDENTIAL_INVALID);
+    assert(app_config_volc_credentials_state(good_ak, sk) == VOLC_CREDENTIAL_INVALID);
+}
+
+// 这一条是"开发者本地凭据"的门禁，与 test_the_real_config_is_clean 同一定位：
+// 只配一半、空串、不可打印或超长时主机测试直接失败。CI 与全新 checkout 是
+// ABSENT（合法形态），同样通过。
+static void test_the_real_volc_credentials_are_consistent(void) {
+    volc_credential_state_t state =
+        app_config_volc_credentials_state(app_config_volc_ak(), app_config_volc_sk());
+
+    assert(state == VOLC_CREDENTIAL_ABSENT || state == VOLC_CREDENTIAL_PRESENT);
+}
+
 int main(void) {
     test_valid_tables_have_no_issues();
     test_wifi_field_errors_are_reported();
@@ -248,6 +354,13 @@ int main(void) {
     test_amd_key_empty_is_invalid();
     test_amd_key_printable_is_valid();
     test_amd_key_unprintable_or_too_long_is_invalid();
+    test_volc_credentials_both_absent_is_a_valid_build();
+    test_volc_credentials_both_present_is_valid();
+    test_volc_credentials_half_configured_is_invalid();
+    test_volc_credentials_empty_string_is_invalid();
+    test_volc_credentials_non_printable_is_invalid();
+    test_volc_credentials_over_length_is_invalid();
+    test_the_real_volc_credentials_are_consistent();
     puts("app config check tests: PASS");
     return 0;
 }

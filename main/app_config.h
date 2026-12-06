@@ -52,6 +52,15 @@ bool app_config_local_present(void);
 // 打印、记录或以其他方式输出这个值。
 const char *app_config_amd_key(void);
 
+// 火山引擎管控面的 Access Key / Secret Access Key（P6）。与 AMD key 同一套处理：
+// 编译期常量、本地头文件、明文进 .rodata。三种形态：
+//   - 都没定义 → 两个访问器都返回 NULL（页面显示 Not configured，不开 socket）
+//   - 两个都定义且非空 → 原样返回，唯一消费方是 V4 签名的 Authorization 头
+//   - 只定义了一个/定义了空串 → 自检判为非法构建（半个凭据签不了任何东西）
+// 指针生命周期与固件相同，不拥有、不需要释放。任何路径都不得打印或记录这两个值。
+const char *app_config_volc_ak(void);
+const char *app_config_volc_sk(void);
+
 // 预设表。没有本地文件时 count 为 0、table 为 NULL；有本地文件时两者一致。
 // 返回的指针生命周期与固件相同，不拥有、不需要释放。
 size_t                  app_config_wifi_count(void);

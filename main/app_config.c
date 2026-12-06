@@ -70,6 +70,24 @@ static const app_config_quote_t s_quotes[] = {APP_CONFIG_QUOTES};
 #define APP_CONFIG_AMD_KEY_VALUE NULL
 #endif
 
+// ---- 火山引擎 AK/SK ----
+//
+// 两个值分开取：V4 签名要同时拿到 AK 与 SK，而"成对有效"是自检的判断，不是
+// 访问器的。这里与 AMD key 同一形态——缺段退回 NULL、空串原样返回，让
+// app_config_volc_credentials_state() 把"只配一个/空串"报成非法构建，
+// 而不是在取值点悄悄改写成 NULL。
+#ifdef APP_CONFIG_VOLC_AK
+#define APP_CONFIG_VOLC_AK_VALUE APP_CONFIG_VOLC_AK
+#else
+#define APP_CONFIG_VOLC_AK_VALUE NULL
+#endif
+
+#ifdef APP_CONFIG_VOLC_SK
+#define APP_CONFIG_VOLC_SK_VALUE APP_CONFIG_VOLC_SK
+#else
+#define APP_CONFIG_VOLC_SK_VALUE NULL
+#endif
+
 bool app_config_local_present(void) {
     return APP_CONFIG_LOCAL_PRESENT != 0;
 }
@@ -92,4 +110,12 @@ const app_config_quote_t *app_config_quote_table(void) {
 
 const char *app_config_amd_key(void) {
     return APP_CONFIG_AMD_KEY_VALUE;
+}
+
+const char *app_config_volc_ak(void) {
+    return APP_CONFIG_VOLC_AK_VALUE;
+}
+
+const char *app_config_volc_sk(void) {
+    return APP_CONFIG_VOLC_SK_VALUE;
 }

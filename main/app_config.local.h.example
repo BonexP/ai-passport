@@ -7,6 +7,8 @@
 //   - APP_CONFIG_WIFI  缺失 → 没有任何预设 Wi-Fi（与 CI 构建一致）
 //   - APP_CONFIG_QUOTES 缺失 → 使用产品默认的 8 个标的
 //   - APP_CONFIG_AMD_KEY 缺失 → 用量页显示 Key not configured，不发请求
+//   - APP_CONFIG_VOLC_AK / APP_CONFIG_VOLC_SK 缺失 → 火山面板显示 Not configured，
+//     不发请求；两个必须成对出现，只写一个会被开机自检判为非法构建
 //
 // 注意：
 //   - 字符串会明文进入固件 .rodata，拿到设备就能提取；这不是保密方案。
@@ -26,3 +28,16 @@
 // AMD Radeon Cloud 的 API key（rc- 开头）。只进本地文件，不进版本库；模板里的
 // 占位串不是真实 key，也不会匹配 tools/check_repo.py 的 rc- 形态规则。
 // #define APP_CONFIG_AMD_KEY "rc-YOUR_KEY_HERE"
+
+// 火山引擎管控面的 Access Key / Secret Access Key（P6 面板用它们调只读的
+// GetAFPUsage 与 QueryBalanceAcct）。
+//
+// 安全边界：
+//   - 只为"管控面只读"创建子账号，只授权这两个 Action；不要复用主账号密钥，
+//     也不要给它写权限。AK/SK 的值和 AMD key 一样明文进 .rodata。
+//   - 两个要么都填、要么都不填：只填一半的构建会被开机自检判为非法（半个凭据
+//     签不了任何请求）。任何日志都不会打印它们的值，只报已配置/未配置。
+//   - 下面的占位串不是真实凭据。真实 AK 以 "AKLT" 开头、后跟一长串字母数字，
+//     会匹配 tools/check_repo.py 的凭据模式；占位串带连字符，所以模板可以入库。
+// #define APP_CONFIG_VOLC_AK "AKLT-YOUR-AK-HERE"
+// #define APP_CONFIG_VOLC_SK "YOUR-SK-HERE"

@@ -74,6 +74,31 @@ static void test_quote_page_matches_the_weather_table_but_refreshes_itself(void)
     }
 }
 
+
+// 火山引擎页与天气/用量/行情共用同一张按键表，刷新动作指向它自己的两个源。
+static void test_volc_page_matches_the_weather_table_but_refreshes_itself(void) {
+    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_UP_CLICK) == ROUTE_PAGE_NEXT);
+    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_DOWN_CLICK) == ROUTE_PAGE_PREV);
+    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_OK_CLICK) == ROUTE_REFRESH_VOLC);
+    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_OK_LONG) == ROUTE_TO_STATUS);
+    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_UP_LONG) == ROUTE_IGNORE);
+    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_OTHER) == ROUTE_IGNORE);
+
+    // 四个产品页的刷新动作必须互不相同，否则 OK 键会去刷错源。
+    const route_action_t volc = page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_OK_CLICK);
+    assert(volc != page_router_resolve(PAGE_WEATHER, DEMO_NAV_INPUT_OK_CLICK));
+    assert(volc != page_router_resolve(PAGE_USAGE, DEMO_NAV_INPUT_OK_CLICK));
+    assert(volc != page_router_resolve(PAGE_QUOTE, DEMO_NAV_INPUT_OK_CLICK));
+
+    const demo_nav_input_t inputs[] = {DEMO_NAV_INPUT_OTHER, DEMO_NAV_INPUT_UP_CLICK,
+                                       DEMO_NAV_INPUT_DOWN_CLICK, DEMO_NAV_INPUT_OK_LONG,
+                                       DEMO_NAV_INPUT_UP_LONG};
+    for (size_t i = 0; i < sizeof inputs / sizeof inputs[0]; i++) {
+        assert(page_router_resolve(PAGE_VOLC, inputs[i]) ==
+               page_router_resolve(PAGE_WEATHER, inputs[i]));
+    }
+}
+
 static void test_provision_page_only_exits_on_ok_long(void) {
     assert(page_router_resolve(PAGE_PROVISION, DEMO_NAV_INPUT_OK_LONG) == ROUTE_PROVISION_EXIT);
     assert(page_router_resolve(PAGE_PROVISION, DEMO_NAV_INPUT_OK_CLICK) == ROUTE_IGNORE);
@@ -155,6 +180,7 @@ int main(void) {
     test_weather_page_cycles_refreshes_and_exits();
     test_usage_page_matches_the_weather_table_but_refreshes_itself();
     test_quote_page_matches_the_weather_table_but_refreshes_itself();
+    test_volc_page_matches_the_weather_table_but_refreshes_itself();
     test_provision_page_only_exits_on_ok_long();
     test_menu_ok_long_returns_to_status();
     test_menu_cursor_and_enter();

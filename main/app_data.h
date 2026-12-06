@@ -14,6 +14,7 @@
 #include "app_location.h"
 #include "quote_source.h"
 #include "usage_source.h"
+#include "volc_source.h"
 
 // 接口返回的本地观测时间串，如 "2026-11-01T14:00"。原样显示，不解析。
 #define APP_DATA_OBSERVED_MAX 20
@@ -60,10 +61,32 @@ typedef struct {
     quote_state_t  quote;
 } quote_record_t;
 
+// 火山引擎套餐额度记录（P6）：与用量/行情同构的运行时外壳。两个管控面数据源
+// 各自独立失败，互不擦除对方的数字；套餐窗口在服务端重置、余额随账户使用变动，
+// 所以同样不做持久化，只活在本轮会话的 RAM 里。
+typedef struct {
+    uint16_t      seq;
+    int32_t       fetched_epoch;     // SNTP 时间；0 = 未知
+    int64_t       fetched_uptime_ms; // 单调时钟；-1 = 未知
+    volc_status_t status;            // 最近一次请求的结局
+    plan_state_t  plan;              // 报文本身；has_data 为 false 时其余字段无意义
+} plan_record_t;
+
+// 火山引擎账户余额记录（P6）。与 plan_record_t 同构、独立调度。
+typedef struct {
+    uint16_t         seq;
+    int32_t          fetched_epoch;
+    int64_t          fetched_uptime_ms;
+    volc_status_t    status;
+    balance_state_t  balance;
+} balance_record_t;
+
 typedef struct {
     weather_state_t weather;
     usage_record_t  usage;
     quote_record_t  quote;
+    plan_record_t   plan;
+    balance_record_t balance;
 } app_data_t;
 
 typedef struct {
@@ -94,6 +117,13 @@ void app_data_publish_usage(app_data_bus_t *bus, const usage_record_t *next);
 // 整体覆盖行情记录并 seq++，全程持锁。next->seq 被忽略。
 // 与用量同样约定：失败时写者要把已有数字带上，只改 status。
 void app_data_publish_quote(app_data_bus_t *bus, const quote_record_t *next);
+
+// 整体覆盖套餐额度记录并 seq++，全程持锁。next->seq 被忽略。
+// 与用量同样约定：失败时写者要把已有的 plan 数字带上，只改 status。
+void app_data_publish_plan(app_data_bus_t *bus, const plan_record_t *next);
+
+// 整体覆盖余额记录并 seq++，全程持锁。约定同上。
+void app_data_publish_balance(app_data_bus_t *bus, const balance_record_t *next);
 
 // 整体拷贝出来，全程持锁。读侧通常是 LVGL 定时器，200-500 ms 一次。
 void app_data_read(const app_data_bus_t *bus, app_data_t *out);

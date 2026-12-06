@@ -18,6 +18,11 @@
 // 可能在某些机器上红、CI 绿（2026-11-10 实证：Wi-Fi 预设泄入导致假回归）。
 const char *app_config_amd_key(void) { return NULL; } // 与未配形态一致
 
+// P6 的火山 AK/SK：替身一律返回 NULL（= 未配置），与服务类测试的"空库/无凭据"
+// 前提一致。控制面请求本来就不该在主机测试里产生（volc_worker 另有纯逻辑测试）。
+const char *app_config_volc_ak(void) { return NULL; }
+const char *app_config_volc_sk(void) { return NULL; }
+
 bool app_config_local_present(void) { return false; }
 
 size_t app_config_wifi_count(void) { return 0; }

@@ -184,6 +184,48 @@ class VendoredDocumentationTest(unittest.TestCase):
         ):
             self.assertTrue(any(expected in error for error in errors), errors)
 
+    def test_planted_volcengine_access_key_fails_the_scan(self) -> None:
+        # 片段拼接构造：本测试文件也被 check_repo 扫描，源码里不能出现完整形态。
+        planted = "AKLT" + "a1B2" * 6
+        files = [
+            self.document("components/vendor_audio/volc-ak-leak.md", UPSTREAM_DOC + planted),
+            # 同一次运行里放一份模板占位：证明只有真实形态会红。
+            self.document(
+                "components/vendor_audio/volc-ak-template.md",
+                UPSTREAM_DOC + "AKLT" + "-YOUR-AK-HERE",
+            ),
+        ]
+        with (
+            patch.object(CHECKS, "git_files", return_value=files),
+            patch.object(CHECKS, "check_required_files"),
+            patch.object(CHECKS, "check_action_pins"),
+            patch.object(CHECKS, "check_issue_forms"),
+            contextlib.redirect_stderr(io.StringIO()) as output,
+        ):
+            self.assertEqual(CHECKS.text_files(), files)
+            self.assertEqual(CHECKS.main(), 1)
+        errors = output.getvalue().splitlines()
+        self.assertEqual(len(errors), 1)
+        self.assertIn("possible Volcengine access key", errors[0])
+        self.assertIn("volc-ak-leak.md", errors[0])
+
+    def test_volc_engine_key_shape_keeps_templates_short_strings_clean(self) -> None:
+        # 假阳性边界：模板占位（AKLT 后是连字符）、短示例（不足 16 个字母数字）、
+        # 标识符内部（前置断言挡掉）、文档打码示例（AKLT 后是点号）。
+        clean = (
+            "AKLT" + "-YOUR-AK-HERE",
+            "AKLT" + "demo1234",
+            "W" + "AKLT" + "a1B2" * 6,
+            "AKLT" + "...9DGM",
+        )
+        files = [
+            self.document(f"components/vendor_audio/clean-{index}.md", UPSTREAM_DOC + text)
+            for index, text in enumerate(clean)
+        ]
+        errors: list[str] = []
+        CHECKS.check_sensitive_content(files, errors)
+        self.assertEqual(errors, [])
+
 
 class RootMarkdownLanguageTest(unittest.TestCase):
     def setUp(self) -> None:

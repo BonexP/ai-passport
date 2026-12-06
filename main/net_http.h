@@ -38,6 +38,14 @@ typedef struct {
     const char              *url;          // 必填
     const net_http_header_t *headers;      // 可为 NULL
     size_t                   header_count; // headers 为 NULL 时必须为 0；否则两者必须成对
+    // P6：管控面是第一个需要"方法 + 请求体"的调用方。默认（NULL/空）等价于
+    // "GET + 空请求体"，天气/用量/行情三条既有链路的调用点不需要改。
+    // method 只接受 "GET" 与 "POST"；其余一律按非法参数返回 TRANSPORT。
+    // req_body 只有 POST 可以带；GET 带体会被拒绝，而不是发出畸形请求。
+    // req_body_len 不含结尾 NUL，必须与 req_body 的内容一致。
+    const char              *method;
+    const char              *req_body;
+    size_t                   req_body_len;
     char                    *body;        // 必填，调用方拥有的静态缓冲
     size_t                   body_cap;    // 含结尾 NUL；0 视为非法
     size_t                  *body_len;    // 可为 NULL

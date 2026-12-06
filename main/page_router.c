@@ -24,8 +24,9 @@ route_action_t page_router_resolve(page_id_t page, demo_nav_input_t input) {
     case PAGE_WEATHER:
     case PAGE_USAGE:
     case PAGE_QUOTE:
-        // 三个产品页的按键表完全相同，只是刷新动作指向各自的源。合成一个分支，
-        // 避免三份一模一样的三层 switch 以后各自漂移。
+    case PAGE_VOLC:
+        // 四个产品页的按键表完全相同，只是刷新动作指向各自的源。合成一个分支，
+        // 避免四份一模一样的三层 switch 以后各自漂移。
         switch (input) {
         case DEMO_NAV_INPUT_UP_CLICK:
             return ROUTE_PAGE_NEXT;
@@ -34,6 +35,7 @@ route_action_t page_router_resolve(page_id_t page, demo_nav_input_t input) {
         case DEMO_NAV_INPUT_OK_CLICK:
             if (page == PAGE_USAGE) return ROUTE_REFRESH_USAGE;
             if (page == PAGE_QUOTE) return ROUTE_REFRESH_QUOTE;
+            if (page == PAGE_VOLC) return ROUTE_REFRESH_VOLC;
             return ROUTE_REFRESH_WEATHER;
         case DEMO_NAV_INPUT_OK_LONG:
             return ROUTE_TO_STATUS;

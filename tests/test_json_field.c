@@ -239,6 +239,25 @@ static void test_skip_depth_is_bounded(void) {
     assert(!json_field_number(doc, "after", &(double){0}));
 }
 
+
+// exists 只回答"路径能不能命中一个值"，不校验值类型：P6 用它区分
+// "窗口对象缺失"（合法）与"窗口存在但字段坏"（整份报文判失败）。
+static void test_exists_reports_presence_whatever_the_type(void) {
+    static const char DOC[] = "{\"a\":{\"b\":1},\"s\":\"x\",\"n\":null,\"arr\":[1,2]}";
+
+    assert(json_field_exists(DOC, "a.b"));
+    assert(json_field_exists(DOC, "s"));
+    assert(json_field_exists(DOC, "n"));   // null 也算存在
+    assert(json_field_exists(DOC, "arr")); // 数组整体是值，存在
+    assert(!json_field_exists(DOC, "a.c"));
+    assert(!json_field_exists(DOC, "a.b.c")); // 标量不能再下降
+    assert(!json_field_exists(DOC, "missing"));
+    assert(!json_field_exists(DOC, ""));      // 非法路径
+    assert(!json_field_exists(DOC, "a..b"));
+    assert(!json_field_exists(NULL, "a"));
+    assert(!json_field_exists("[]", "a"));    // 根不是对象
+}
+
 int main(void) {
     test_flat_object();
     test_nested_object();
@@ -257,6 +276,7 @@ int main(void) {
     test_missing_keys_and_broken_documents();
     test_lazy_validation_stops_at_the_value();
     test_skip_depth_is_bounded();
+    test_exists_reports_presence_whatever_the_type();
     puts("json field tests: PASS");
     return 0;
 }
