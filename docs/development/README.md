@@ -21,6 +21,7 @@ This directory contains AI Passport engineering rules and reusable workflows, gr
 - [lvgl-chinese-fonts.md](engineering/lvgl-chinese-fonts.md): step-by-step CJK configuration, font generation/linking, fallback examples, glyph checks, and troubleshooting.
 - [wifi-provisioning.md](engineering/wifi-provisioning.md): this firmware's SoftAP provisioning (entry, timeout, HTTP input boundaries, teardown order and acceptance), with the upstream Bluetooth flow kept as history.
 - [usb-serial-repl.md](engineering/usb-serial-repl.md): optional USB Serial/JTAG diagnostics REPL, its compile switch, commands, runtime boundaries and device checks.
+- [low-power-design.md](engineering/low-power-design.md): audited low-power baseline, configured parameters, unimplemented long-battery-life work and its verification plan.
 
 ## CI
 

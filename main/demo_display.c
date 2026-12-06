@@ -2,6 +2,7 @@
 // 用 LVGL 铺纯色(而非底层 draw_bitmap),这样和菜单共用同一套屏幕管理。
 #include "demo.h"
 #include "bsp_display.h"
+#include "power_owner.h"
 #include "ui_pixel.h"
 #include "lvgl.h"
 
@@ -31,7 +32,7 @@ static void refresh(void) {
 void demo_display_enter(void) {
     s_color_idx = 0;
     s_bl_idx = 0;
-    bsp_display_backlight(BL_LEVELS[s_bl_idx]);
+    power_owner_backlight(BL_LEVELS[s_bl_idx]);
 
     s_scr = ui_pixel_screen_create("DISPLAY");
     s_swatch = ui_pixel_panel_create(s_scr, 18, 58, 204, 188, COLORS[s_color_idx]);
@@ -45,7 +46,7 @@ void demo_display_enter(void) {
 }
 
 void demo_display_exit(void) {
-    bsp_display_backlight(100);          // 退出时恢复全亮,免得菜单看不见
+    // 背光由 main.c 的 power_owner_resume() 恢复;这里再写会重新挂起策略。
     if (s_scr) { lv_obj_delete(s_scr); s_scr = NULL; s_swatch = s_info = s_mascot = NULL; }
 }
 
@@ -58,7 +59,7 @@ void demo_display_key(bsp_btn_t btn, bsp_btn_ev_t ev) {
     } else {
         s_bl_idx = (btn == BSP_BTN_UP) ? (s_bl_idx + BL_COUNT - 1) % BL_COUNT
                                        : (s_bl_idx + 1) % BL_COUNT;
-        bsp_display_backlight(BL_LEVELS[s_bl_idx]);
+        power_owner_backlight(BL_LEVELS[s_bl_idx]);
     }
     refresh();
     bsp_lvgl_unlock();

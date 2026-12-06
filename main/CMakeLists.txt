@@ -46,6 +46,8 @@ idf_component_register(
          "app_data.c"
          "app_data_shared.c"
          "net_schedule.c"
+         "low_power_policy.c"
+         "power_owner.c"
          "weather_source.c"
          "usage_source.c"
          "quote_source.c"

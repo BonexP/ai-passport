@@ -21,6 +21,7 @@
 #include "demo.h"
 #include "demo_navigation.h"
 #include "key_guard.h"
+#include "power_owner.h"
 #include "net_worker.h"
 #include "page_ring.h"
 #include "page_router.h"
@@ -43,7 +44,7 @@ static const char *TAG = "main";
 
 static const demo_entry_t DEMOS[] = {
     { .name = "Display", .enter = demo_display_enter, .exit = demo_display_exit,
-      .key = demo_display_key },
+      .key = demo_display_key, .power_exclusive = true },
     { .name = "Button", .enter = demo_button_enter, .exit = demo_button_exit,
       .key = demo_button_key },
     { .name = "Audio", .enter = demo_audio_enter, .exit = demo_audio_exit,
@@ -56,7 +57,7 @@ static const demo_entry_t DEMOS[] = {
       .radio_exclusive = true },
     { .name = "Low Power", .enter = demo_low_power_enter, .exit = demo_low_power_exit,
       .key = demo_low_power_key, .start = demo_low_power_start, .stop = demo_low_power_stop,
-      .radio_exclusive = true },
+      .radio_exclusive = true, .power_exclusive = true },
 };
 
 // 菜单下标用具名常量：删掉 Wi-Fi 那一项后 BLE 与 Low Power 各前移一位，而 s_ok[]
@@ -94,6 +95,9 @@ static volatile bool s_input_ready;
 // 当前页。状态页是开机首屏，菜单退到它后面；s_navigation 只负责菜单光标。
 static page_id_t s_page = PAGE_STATUS;
 static bool s_service_paused;
+
+// 空闲背光分级:策略状态与背光写入由 power_owner 以临界区统一保护。
+static esp_timer_handle_t s_idle_timer;
 
 // 开机引导门：wifi_boot 任务在抢射频，配网入口必须等它落定，否则会 double claim。
 typedef enum { BOOT_WAITING = 0, BOOT_DONE } boot_state_t;
@@ -166,6 +170,12 @@ static void services_resume(void) {
     if (app_time_start() != ESP_OK) {
         ESP_LOGW(TAG, "SNTP 未能启动:HTTPS 会一直等到时间可用");
     }
+}
+
+// 空闲分级推进统一交给 power_owner;本回调只负责按时触发。
+static void idle_policy_timer_cb(void *arg) {
+    (void)arg;
+    power_owner_tick();
 }
 
 // 进入天气页。调用方必须已经持有 LVGL 锁，且已经销毁了上一页。
@@ -479,8 +489,12 @@ static void process_input(const input_event_t *input) {
         esp_err_t e = demo->stop ? demo->stop() : ESP_OK;
         if (e != ESP_OK) {
             ESP_LOGE(TAG, "%s 页面停止失败: %s", demo->name, esp_err_to_name(e));
+            // stop() 超时也不能把空闲策略永久留在暂停态。
+            if (demo->power_exclusive) power_owner_resume();
             return;
         }
+        // 在加锁前恢复:即使后面的 LVGL 锁拿不到,也不能让策略永久暂停。
+        if (demo->power_exclusive) power_owner_resume();
         if (!bsp_lvgl_lock(500)) return;
         demo->exit();
         demo_navigation_complete_exit(&s_navigation);
@@ -512,6 +526,7 @@ static void process_input(const input_event_t *input) {
         s_menu_scr = NULL;
         s_mascot = NULL;
         demo->enter();
+        if (demo->power_exclusive) power_owner_suspend();
         s_page = PAGE_DEMO;
         bsp_lvgl_unlock();
 
@@ -580,6 +595,7 @@ static key_guard_t s_key_guard;
 // button callbacks run on the shared esp_timer task; enqueue only and return immediately.
 static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
     (void)user;
+    power_owner_activity();
     // Consume the guard before the readiness check: a release can arrive after the
     // post-init voltage sample but before input dispatch is ready, and dropping it
     // here would leave the guard armed to swallow the next real press.
@@ -675,7 +691,21 @@ void app_main(void) {
                  BSP_LCD_MOSI, BSP_LCD_SCLK, BSP_LCD_CS, BSP_LCD_DC, BSP_LCD_BL);
         return;
     }
-    bsp_display_backlight(100);
+    power_owner_init();
+
+    const esp_timer_create_args_t idle_timer_args = {
+        .callback = idle_policy_timer_cb,
+        .name = "idle_policy",
+        .skip_unhandled_events = false,
+    };
+    if (esp_timer_create(&idle_timer_args, &s_idle_timer) == ESP_OK) {
+        const esp_err_t start_err = esp_timer_start_periodic(s_idle_timer, 1000000);
+        if (start_err != ESP_OK) {
+            ESP_LOGW(TAG, "空闲背光定时器启动失败: %s", esp_err_to_name(start_err));
+        }
+    } else {
+        ESP_LOGW(TAG, "空闲背光定时器创建失败:分级策略不可用");
+    }
 
     demo_navigation_init(&s_navigation, DEMO_COUNT);
 

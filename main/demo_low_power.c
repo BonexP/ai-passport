@@ -11,6 +11,7 @@
 #include "bsp_battery.h"
 #include "bsp_button.h"
 #include "bsp_display.h"
+#include "power_owner.h"
 #include "bsp_i2c.h"
 #include "bsp_pins.h"
 #include "ui_pixel.h"
@@ -176,7 +177,7 @@ static void sleep_task(void *arg)
                 err = bsp_audio_sleep();
                 failure = "Audio suspend";
             }
-            if (err == ESP_OK) bsp_display_backlight(0);
+            if (err == ESP_OK) power_owner_backlight(0);
             int64_t before = esp_timer_get_time();
             if (err == ESP_OK) {
                 failure = "Light sleep";
@@ -193,7 +194,9 @@ static void sleep_task(void *arg)
                     failure = "Audio resume";
                 }
             }
-            bsp_display_backlight(100);
+            // 停止已被请求时背光恢复交给生命周期(power_owner_resume/stop),
+            // 避免超时退出后迟到的写入把已恢复的策略再次挂起。
+            if (!s_stop_requested) power_owner_backlight(100);
 
             char text[128];
             if (err == ESP_OK) {
@@ -303,7 +306,7 @@ esp_err_t demo_low_power_stop(void)
     s_task = NULL;
     vSemaphoreDelete(s_stopped);
     s_stopped = NULL;
-    bsp_display_backlight(100);
+    power_owner_backlight(100);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     return ESP_OK;
 }
@@ -311,7 +314,7 @@ esp_err_t demo_low_power_stop(void)
 void demo_low_power_exit(void)
 {
     s_busy = false;
-    bsp_display_backlight(100);
+    // 背光由 main.c 的 power_owner_resume() 恢复;这里再写会重新挂起策略。
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     if (s_scr) {
         lv_obj_delete(s_scr);

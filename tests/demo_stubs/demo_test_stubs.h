@@ -71,6 +71,7 @@ esp_err_t bsp_battery_sleep(void);
 esp_err_t bsp_i2c_prepare_deep_sleep(void);
 esp_err_t bsp_display_prepare_deep_sleep(void);
 void bsp_display_backlight(uint8_t percent);
+void power_owner_backlight(uint8_t percent);
 bool bsp_lvgl_lock(int timeout);
 void bsp_lvgl_unlock(void);
 

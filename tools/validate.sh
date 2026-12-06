@@ -220,6 +220,10 @@ run_static_checks() {
         -o "${test_dir}/test_page_ring"
     "${test_dir}/test_page_ring"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_low_power_policy.c main/low_power_policy.c \
+        -o "${test_dir}/test_low_power_policy"
+    "${test_dir}/test_low_power_policy"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_diag_repl_logic.c main/diag_repl_logic.c main/app_location.c \
         main/wifi_profile.c \
         -o "${test_dir}/test_diag_repl_logic"
@@ -315,6 +319,7 @@ run_static_checks() {
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_battery_profile.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_deep_sleep_contract.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_key_wake_contract.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/test_idle_policy_wiring.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_check_repo.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_check_glyphs.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_verify_firmware.py

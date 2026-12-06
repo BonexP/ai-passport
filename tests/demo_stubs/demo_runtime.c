@@ -45,6 +45,7 @@ void lv_label_set_text(lv_obj_t *object, const char *text) {
     test_label_writes++;
 }
 void bsp_display_backlight(uint8_t percent) { (void)percent; }
+void power_owner_backlight(uint8_t percent) { (void)percent; }
 
 // Baseline-demo UI helpers (main/ui_pixel.c) and the LVGL calls they issue:
 // host tests never render, so these are link-only no-ops returning a shared

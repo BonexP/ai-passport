@@ -153,7 +153,7 @@ git switch -c feature/my-passport-app
 | 电池 | CW2017 的 SOC 与电压读取 | `bsp_battery_*` | 是可缺省能力；读数精度取决于电芯与 profile，不能等同于已标定结果 |
 | Wi-Fi | 2.4 GHz STA 联网 + SoftAP 配网 | `main/wifi_profile_service.c`、`main/wifi_provision_service.c` | 连接、保存凭据、开机遍历、网页配网；天线/射频表现与堆水位未实测 |
 | Bluetooth LE | 按需以 `FoloPassport` 名义做不可连接的 NimBLE 广播 | `main/demo_ble.c` | ESP32-C3 不支持蓝牙经典；射频范围、共存与功耗需实测 |
-| 低功耗 | 两秒浅睡眠与五秒深睡眠，均以 RTC 定时器唤醒 | `main/demo_low_power.c` | 两种模式都强制暂停 ES8311 并回读校验；浅睡眠恢复音频，深睡眠则先暂停 CW2017、释放 I2S/共享 I2C 引脚、休眠并保持 LCD 引脚，唤醒时重启应用；当前 demo 只提供 RTC 定时器唤醒 |
+| 低功耗 | 两秒浅睡眠、五秒深睡眠，以及自动空闲背光分级 | `main/demo_low_power.c`、`main/low_power_policy.c`、`main/power_owner.c` | 两种模式都强制暂停 ES8311 并回读校验；浅睡眠恢复音频，深睡眠则先暂停 CW2017、释放 I2S/共享 I2C 引脚、休眠并保持 LCD 引脚，唤醒时重启应用。睡眠只能从 demo 手动进入；唤醒源为两种模式共用的 RTC 定时器，以及深睡眠的 GPIO0（任意键）。空闲策略在 60 秒后把背光降到 40%、6 分钟后降到 0%，任意按键恢复到 100%；它不会自行进入睡眠。见[低功耗设计](development/engineering/low-power-design.zh_CN.md)。 |
 | 共享总线 | ES8311 与 CW2017 共用 I2C0 | `bsp_i2c_*` | 所有设备复用 BSP 持有的总线；不能为扫描或新设备再创建同端口总线 |
 | 日志与烧录 | ESP32-C3 原生 USB Serial/JTAG | ESP-IDF console | GPIO18/19 保留给 USB；UART0 默认 TX GPIO21 与背光冲突 |
 

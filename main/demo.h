@@ -16,6 +16,9 @@ typedef struct {
     // 为 true 表示该页要独占无线资源：进入前停掉常驻 Wi-Fi 服务，退出后恢复。
     // 只给吃堆的页面置位（NimBLE、音频、深睡），显示与按键页不需要。
     bool radio_exclusive;
+    // 为 true 表示该页自己管背光：空闲分级策略进入时暂停、退出时恢复。
+    // 只给会调 power_owner_backlight() 的页面置位（Display、Low Power）。
+    bool power_exclusive;
 } demo_entry_t;
 
 // 各演示页(定义在各自的 .c 里)

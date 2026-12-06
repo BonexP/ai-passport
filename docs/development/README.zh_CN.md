@@ -30,6 +30,7 @@
 - [lvgl-chinese-fonts.zh_CN.md](engineering/lvgl-chinese-fonts.zh_CN.md)：CJK 配置、字体生成/链接、fallback 示例、缺字检查和故障排查的分步指南。
 - [wifi-provisioning.zh_CN.md](engineering/wifi-provisioning.zh_CN.md)：本仓库的 SoftAP 配网实现（入口、超时、HTTP 输入边界、清理顺序与验收清单），并保留上游蓝牙配网作为历史参考。
 - [usb-serial-repl.zh_CN.md](engineering/usb-serial-repl.zh_CN.md)：可选的 USB Serial/JTAG 诊断 REPL，包括编译开关、命令、运行边界和真机检查。
+- [low-power-design.zh_CN.md](engineering/low-power-design.zh_CN.md)：低功耗现状审计、关键参数、未实现的长续航工作及验证计划。
 
 ## CI（ci）
 
