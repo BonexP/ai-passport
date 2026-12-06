@@ -19,6 +19,7 @@ managed_components/
 # repository, and never scanned by tools/check_repo.py.
 .workbuddy/
 .codebuddy/
+.agent-teams/
 
 # Generated repository-local links; canonical skill sources live in skills/.
 /.agents/skills/passport-develop
