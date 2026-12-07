@@ -30,13 +30,16 @@ static void render(void) {
     const plan_record_t *record = &data.plan;
     const int permille = volc_view_plan_permille(&record->plan);
 
-    // LVGL arc 的 range 0..1000，foreground 从 90° 起画已用比例；无数据时藏弧。
+    // 前景从 0° 起顺时针画已用比例，整圈 360° 对应 1000‰；满额钳到 359°，
+    // 否则 LVGL 把 360° 归一化成 0°、与起点重合画成空弧。无数据时藏弧。
     char buf[64];
     if (permille < 0) {
         lv_obj_add_flag(s_arc, LV_OBJ_FLAG_HIDDEN);
         snprintf(buf, sizeof buf, "Quota\n--");
     } else {
-        lv_arc_set_value(s_arc, permille);
+        int end = (permille * 360) / 1000;
+        if (end >= 360) end = 359;
+        lv_arc_set_angles(s_arc, 0, (uint16_t)end);
         lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_HIDDEN);
         snprintf(buf, sizeof buf, "Quota\n%d%%", (permille + 5) / 10);
     }
@@ -81,7 +84,7 @@ void page_volc_ring_build(void) {
     lv_obj_center(s_arc);
     lv_arc_set_range(s_arc, 0, 1000);
     lv_arc_set_bg_angles(s_arc, 0, 360);
-    lv_arc_set_angles(s_arc, 90, 90);
+    lv_arc_set_angles(s_arc, 0, 0);
     lv_obj_remove_style_all(s_arc);
     lv_obj_set_style_arc_color(s_arc, lv_color_hex(UI_P_RULE), LV_PART_MAIN);
     lv_obj_set_style_arc_width(s_arc, 10, LV_PART_MAIN);

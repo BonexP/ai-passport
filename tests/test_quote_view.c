@@ -125,7 +125,7 @@ static void test_trend_and_amount(void) {
     assert(quote_view_amount("sh000001", "35000", buf, sizeof buf));
     assert(strcmp(buf, "3.5B") == 0);
     assert(quote_view_amount("sh000001", "2345", buf, sizeof buf));
-    assert(strcmp(buf, "234.5W") == 0);
+    assert(strcmp(buf, "2345.0W") == 0);
 
     // 坏输入/小缓冲不会留下半截文案。
     assert(!quote_view_amount("usNVDA", "12x", buf, sizeof buf));

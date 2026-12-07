@@ -154,14 +154,14 @@ bool quote_view_amount(const char *code, const char *amount_raw, char *buf, size
             n = snprintf(buf, cap, "$%lld", (long long)value);
         }
     } else {
-        // A 股原串单位万元：>=1e4 万元（1 亿）记作 "X.XY B"，否则 "X.XW"。
-        // 'B' =  billion (亿), 'W' = 万，均为 ASCII，Montserrat 可直接显示。
+        // A 股原串单位万元：>=1e4 万元（1 亿）记作 "X.XY B"，否则 "N.NW"。
+        // 'B' = 亿（1e4 万元），'W' = 万（1 万元），均为 ASCII，Montserrat 可直接显示。
+        // 万元本身就是"万"，所以 W 分支直接输出原值，不能除以 10。
         if (value >= 10000) {
             n = snprintf(buf, cap, "%lld.%lldB", (long long)(value / 10000),
                          (long long)((value / 1000) % 10));
         } else {
-            n = snprintf(buf, cap, "%lld.%lldW", (long long)(value / 10),
-                         (long long)(value % 10));
+            n = snprintf(buf, cap, "%lld.%lldW", (long long)value, 0LL);
         }
     }
     if (n < 0 || (size_t)n >= cap) {

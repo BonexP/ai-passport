@@ -94,7 +94,10 @@ static void render_ring(const plan_state_t *plan) {
     show(s_ring_caption, ok);
     if (permille > 0) {
         // 整圈 360° 对应 1000‰，从 3 点方向顺时针填充（LVGL 角度 90° 在正下方）。
-        lv_arc_set_angles(s_ring, 0, (permille * 360) / 1000);
+        // 满额时钳到 359°：LVGL 把 360° 归一化成 0°，直接与起点重合会画成空弧。
+        int end = (permille * 360) / 1000;
+        if (end >= 360) end = 359;
+        lv_arc_set_angles(s_ring, 0, (uint16_t)end);
     }
     if (ok) {
         lv_label_set_text(s_ring_caption, buf);

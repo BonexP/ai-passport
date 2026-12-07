@@ -327,8 +327,9 @@ static void page_switch(page_id_t target) {
         s_page = PAGE_VOLC_RING;
         // 两个视图共享数据源，切到环页后照旧保持刷新。
         if (!app_time_is_valid()) (void)app_time_start();
-        if (net_worker_start() != ESP_OK) {
-            ESP_LOGE(TAG, "网络任务启动失败: %s", esp_err_to_name(ESP_FAIL));
+        const esp_err_t start_err = net_worker_start();
+        if (start_err != ESP_OK) {
+            ESP_LOGE(TAG, "网络任务启动失败: %s", esp_err_to_name(start_err));
         }
         net_worker_set_visible(NET_SOURCE_PLAN, true);
         net_worker_set_visible(NET_SOURCE_BALANCE, true);
@@ -506,11 +507,16 @@ static void process_input(const input_event_t *input) {
     }
 
     // Volcengine 页一页两个源：OK 一次把两个都排队，worker 下一轮各取一个。
+    // 两个视图各自有屏幕，refresh 要打到目前显示的那个，否则早退成空操作。
     if (route == ROUTE_REFRESH_VOLC) {
         net_worker_request_refresh(NET_SOURCE_PLAN);
         net_worker_request_refresh(NET_SOURCE_BALANCE);
         if (bsp_lvgl_lock(500)) {
-            page_volc_refresh();
+            if (s_page == PAGE_VOLC_RING) {
+                page_volc_ring_refresh();
+            } else {
+                page_volc_refresh();
+            }
             bsp_lvgl_unlock();
         }
         return;

@@ -35,8 +35,8 @@
 #define QUOTE_ROW_H         28
 #define QUOTE_ROW_Y0        70   // 标题(36..60)与分隔线(66)之后起排
 
-// 墨绿（跌色）：视觉壳里没有，就近取墨色系作 muted 绿灰，避免新增调色板。
-#define QUOTE_DOWN_COLOR    0x2E5E4A
+// 跌色：深墨底上要够亮才看得清，取偏亮的绿灰。
+#define QUOTE_DOWN_COLOR    0x5FA07A
 
 // 每行 4 个独立 label：名称 / 现价 / 涨跌 / 成交额，各自着色与对齐。
 enum { QUOTE_COL_NAME, QUOTE_COL_PRICE, QUOTE_COL_CHANGE, QUOTE_COL_AMOUNT, QUOTE_COLS };
@@ -94,9 +94,10 @@ static void render_row(int index, const quote_item_t *item, const char *code) {
     }
 
     // 涨跌额带显式符号，涨跌幅 quote_format_pct 已带 '-'（涨时补 '+'），
-    // 前置 ASCII 箭头，列宽固定的 monospace 排列交给 label 对齐。
-    char chg[40];
-    const char *sign = (item->change_1e4 > 0) ? "+" : "";
+    // 前置 ASCII 箭头。箭头、颜色、符号统一取 pct，避免涨跌额与百分比四舍五入
+    // 到 0 时出现 "^ +0.01 0.00%" 这类自相矛盾的组合。
+    char chg[56];
+    const char *sign = (item->pct_1e4 > 0) ? "+" : "";
     snprintf(chg, sizeof chg, "%c %s%s  %s%s", trend, sign, change,
              item->pct_1e4 > 0 ? "+" : "", pct);
 
@@ -214,16 +215,17 @@ void page_quote_build(void) {
         const int y = QUOTE_ROW_Y0 + (int)i * QUOTE_ROW_H;
         // 行 1：名称（左）+ 现价（右，20pt 大字号）；行 2：涨跌（左）+ 成交额（右）。
         s_rows[i][QUOTE_COL_NAME] = ui_product_text(s_scr, 18, y + 3, 58, 18, "",
-                                                    &lv_font_montserrat_14, UI_P_INK);
+                                                    &lv_font_montserrat_14, UI_P_CARD);
         s_rows[i][QUOTE_COL_PRICE] = ui_product_text(s_scr, 80, y, 142, 22, "",
                                                     &lv_font_montserrat_20, UI_P_CARD);
         lv_obj_set_style_text_align(s_rows[i][QUOTE_COL_PRICE], LV_TEXT_ALIGN_RIGHT, 0);
-        s_rows[i][QUOTE_COL_CHANGE] = ui_product_text(s_scr, 18, y + 15, 122, 14, "",
+        s_rows[i][QUOTE_COL_CHANGE] = ui_product_text(s_scr, 18, y + 15, 122, 13, "",
                                                      &lv_font_montserrat_14, UI_P_MUTED);
-        s_rows[i][QUOTE_COL_AMOUNT] = ui_product_text(s_scr, 140, y + 15, 82, 14, "",
+        s_rows[i][QUOTE_COL_AMOUNT] = ui_product_text(s_scr, 140, y + 15, 82, 13, "",
                                                      &lv_font_montserrat_14, UI_P_DIM);
         lv_obj_set_style_text_align(s_rows[i][QUOTE_COL_AMOUNT], LV_TEXT_ALIGN_RIGHT, 0);
-        ui_product_rule(s_scr, 18, y + QUOTE_ROW_H - 1, 204);
+        // 第二行文字 y+15..y+29，分隔线放到行底 y+28 之下，避免压字。
+        ui_product_rule(s_scr, 18, y + QUOTE_ROW_H, 204);
     }
 
     s_hint = ui_product_text(s_scr, 0, 302, 240, 16, "OK refresh   UP/DOWN page",
