@@ -35,7 +35,6 @@ typedef enum {
     ROUTE_REFRESH_QUOTE,   // 行情页单击 OK：请求立即刷新
     ROUTE_REFRESH_VOLC,    // 火山引擎页单击 OK：同时刷新套餐与余额两个源
     ROUTE_TO_VOLC_NEXT,   // 火山页两个视图之间切换（当前页 ↔ 额度环页）
-    ROUTE_VOLC_RING_MOVE, // 额度环视图内切换 5h / Week / Month 窗口
     ROUTE_MENU_MOVE,     // 菜单光标移动（交给 demo_navigation）
     ROUTE_MENU_ENTER,    // 进入选中项（交给 demo_navigation 判定可用性）
     ROUTE_DEMO_KEY,      // 转发给当前页

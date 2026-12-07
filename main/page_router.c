@@ -26,13 +26,14 @@ route_action_t page_router_resolve(page_id_t page, demo_nav_input_t input) {
     case PAGE_QUOTE:
     case PAGE_VOLC:
     case PAGE_VOLC_RING:
-        // 四个产品页的按键表基本相同，只是刷新动作指向各自的源。火山环页是
-        // 唯一的例外：上下键改选 5h/Week/Month 窗口，不离开这个第二视图。
+        // 四个产品页的按键表完全相同，只是刷新动作指向各自的源。火山环页不在
+        // 页环里，page_ring_next/prev 会原样返回它，所以上下键在环页上是空操作；
+        // 窗口切换由主页的弧线自动轮换负责，环页只画 5h 额度。
         switch (input) {
         case DEMO_NAV_INPUT_UP_CLICK:
-            return page == PAGE_VOLC_RING ? ROUTE_VOLC_RING_MOVE : ROUTE_PAGE_NEXT;
+            return ROUTE_PAGE_NEXT;
         case DEMO_NAV_INPUT_DOWN_CLICK:
-            return page == PAGE_VOLC_RING ? ROUTE_VOLC_RING_MOVE : ROUTE_PAGE_PREV;
+            return ROUTE_PAGE_PREV;
         case DEMO_NAV_INPUT_OK_CLICK:
             if (page == PAGE_USAGE) return ROUTE_REFRESH_USAGE;
             if (page == PAGE_QUOTE) return ROUTE_REFRESH_QUOTE;
