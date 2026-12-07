@@ -169,6 +169,11 @@ static void test_missing_plan_windows_hide_their_lines(void) {
 static void test_plan_permille_contract(void) {
     plan_state_t plan = full_plan();
     assert(volc_view_plan_permille(&plan) == 250); // 12.5 / 50.0
+    assert(volc_view_plan_permille_for(&plan, VOLC_PLAN_LINE_FIVE_HOUR) == 250);
+
+    // 同一个千分比算法覆盖 Week / Month 窗口。
+    assert(volc_view_plan_permille_for(&plan, VOLC_PLAN_LINE_WEEK) == 300);   // 150 / 500
+    assert(volc_view_plan_permille_for(&plan, VOLC_PLAN_LINE_MONTH) == 425);  // 850.5 / 2000
 
     // 超额按满格画，不画到框外。
     plan.five_hour.used_1e2 = 6000;
@@ -183,6 +188,38 @@ static void test_plan_permille_contract(void) {
     plan.has_data = false;
     assert(volc_view_plan_permille(&plan) == -1);
     assert(volc_view_plan_permille(NULL) == -1);
+    assert(volc_view_plan_permille_for(NULL, VOLC_PLAN_LINE_WEEK) == -1);
+    assert(volc_view_plan_permille_for(&plan, VOLC_PLAN_LINE_WEEK) == -1);
+}
+
+// 环中心文字把百分比与该窗口标签关联到弧线；缺失窗口不出字。
+static void test_plan_ring_caption(void) {
+    plan_state_t plan = full_plan();
+    char buf[24];
+
+    assert(volc_view_plan_ring_caption(&plan, VOLC_PLAN_LINE_FIVE_HOUR, buf, sizeof buf));
+    assert(strcmp(buf, "5h 25%") == 0);
+    assert(volc_view_plan_ring_caption(&plan, VOLC_PLAN_LINE_WEEK, buf, sizeof buf));
+    assert(strcmp(buf, "Week 30%") == 0);
+    assert(volc_view_plan_ring_caption(&plan, VOLC_PLAN_LINE_MONTH, buf, sizeof buf));
+    assert(strcmp(buf, "Month 42%") == 0);
+
+    // 超额 100% 封顶，与弧线满格一致。
+    plan.five_hour.used_1e2 = 6000;
+    assert(volc_view_plan_ring_caption(&plan, VOLC_PLAN_LINE_FIVE_HOUR, buf, sizeof buf));
+    assert(strcmp(buf, "5h 100%") == 0);
+
+    // 没有数据的窗口、额度为 0、NULL 参数都不出字。
+    plan = full_plan();
+    plan.weekly.has_data = false;
+    assert(!volc_view_plan_ring_caption(&plan, VOLC_PLAN_LINE_WEEK, buf, sizeof buf));
+    assert(buf[0] == '\0');
+    plan = full_plan();
+    plan.monthly.quota_1e2 = 0;
+    assert(!volc_view_plan_ring_caption(&plan, VOLC_PLAN_LINE_MONTH, buf, sizeof buf));
+    assert(!volc_view_plan_ring_caption(NULL, VOLC_PLAN_LINE_FIVE_HOUR, buf, sizeof buf));
+    assert(!volc_view_plan_ring_caption(&plan, VOLC_PLAN_LINE_FIVE_HOUR, NULL, sizeof buf));
+    assert(!volc_view_plan_ring_caption(&plan, VOLC_PLAN_LINE_FIVE_HOUR, buf, 0));
 }
 
 // ---- 余额卡片 ----
@@ -299,6 +336,7 @@ int main(void) {
     test_plan_header_and_lines();
     test_missing_plan_windows_hide_their_lines();
     test_plan_permille_contract();
+    test_plan_ring_caption();
     test_balance_lines_default_to_cny();
     test_balance_lines_honor_a_currency_field_and_negative_balance();
     test_balance_lines_hide_without_data();

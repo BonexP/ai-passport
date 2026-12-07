@@ -171,19 +171,64 @@ bool volc_view_plan_reset(const plan_state_t *plan, char *buf, size_t cap) {
     return true;
 }
 
-int volc_view_plan_permille(const plan_state_t *plan) {
-    if (plan == NULL || !plan->has_data || !plan->five_hour.has_data) {
+// 三个窗口共用的标签与窗口指针：额度行和环中心文字都从这里取，避免两处标签漂移。
+static const char *plan_line_label(volc_plan_line_t line) {
+    switch (line) {
+    case VOLC_PLAN_LINE_FIVE_HOUR: return "5h";
+    case VOLC_PLAN_LINE_WEEK:      return "Week";
+    case VOLC_PLAN_LINE_MONTH:     return "Month";
+    default:                       return NULL;
+    }
+}
+
+static const volc_window_t *plan_window_for(const plan_state_t *plan, volc_plan_line_t line) {
+    if (plan == NULL || !plan->has_data) {
+        return NULL;
+    }
+    switch (line) {
+    case VOLC_PLAN_LINE_FIVE_HOUR: return &plan->five_hour;
+    case VOLC_PLAN_LINE_WEEK:      return &plan->weekly;
+    case VOLC_PLAN_LINE_MONTH:     return &plan->monthly;
+    default:                       return NULL;
+    }
+}
+
+int volc_view_plan_permille_for(const plan_state_t *plan, volc_plan_line_t line) {
+    const volc_window_t *window = plan_window_for(plan, line);
+    if (window == NULL || !window->has_data) {
         return -1;
     }
-    const int32_t quota = plan->five_hour.quota_1e2;
+    const int32_t quota = window->quota_1e2;
     if (quota <= 0) {
         return -1; // 除零没有意义；"额度为 0"也不该画成 100% 用满
     }
-    const int64_t permille =
-        ((int64_t)plan->five_hour.used_1e2 * 1000 + quota / 2) / quota;
+    const int64_t permille = ((int64_t)window->used_1e2 * 1000 + quota / 2) / quota;
     if (permille < 0) return 0;
     if (permille > 1000) return 1000; // 超额按满格画，不画到框外
     return (int)permille;
+}
+
+int volc_view_plan_permille(const plan_state_t *plan) {
+    return volc_view_plan_permille_for(plan, VOLC_PLAN_LINE_FIVE_HOUR);
+}
+
+bool volc_view_plan_ring_caption(const plan_state_t *plan, volc_plan_line_t line, char *buf,
+                                 size_t cap) {
+    if (buf == NULL || cap == 0) {
+        return false;
+    }
+    buf[0] = '\0';
+    const char *label = plan_line_label(line);
+    const int permille = volc_view_plan_permille_for(plan, line);
+    if (label == NULL || permille < 0) {
+        return false;
+    }
+    const int written = snprintf(buf, cap, "%s %d%%", label, permille / 10);
+    if (written < 0 || (size_t)written >= cap) {
+        buf[0] = '\0';
+        return false;
+    }
+    return true;
 }
 
 bool volc_view_balance_line(const balance_state_t *balance, char *buf, size_t cap) {

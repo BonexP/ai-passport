@@ -6,7 +6,7 @@
 // 版面（240x320）：
 //   页眉   AI PASSPORT / 电量
 //   标题   Volcengine
-//   套餐卡 Agent Plan - <档位> / 5h 行 + 2 px 进度条 / reset / Week / Month
+//   套餐卡 Agent Plan - <档位> / 环形已用额度（5h/Week/Month 轮换） / reset / 三窗额度
 //   余额卡 Balance <金额> <币种> / Cash 与 Arrears 明细
 //   状态行 最近一次刷新结局与新鲜度
 //   页脚   OK refresh   UP/DOWN page
@@ -29,11 +29,16 @@
 #define VOLC_TICK_MS       1000u
 #define VOLC_BATTERY_EVERY 10u // 10 秒刷一次电量：走 I2C，没必要每秒读
 
-// 进度条几何。坐标相对套餐卡片（卡片在屏上位于 16,74，尺寸 208x108）。
-#define VOLC_BAR_X 16
-#define VOLC_BAR_Y 46
-#define VOLC_BAR_W 176
-#define VOLC_BAR_H 2
+// 环形额度几何。坐标相对套餐卡片（卡片在屏上位于 16,74，尺寸 208x108）。
+// 环放左侧，右侧留给标题与 5h/Week/Month 三行文字。
+#define VOLC_RING_X      8
+#define VOLC_RING_Y      30
+#define VOLC_RING_SIZE   54
+#define VOLC_RING_WIDTH  5
+#define VOLC_TEXT_X      72
+#define VOLC_TEXT_W      128
+// 环中心文字每 3 秒在 5h / Week / Month 之间轮换，弧线跟着同一个窗口。
+#define VOLC_RING_EVERY  3u
 
 static lv_obj_t *s_scr;
 static lv_obj_t *s_battery;
@@ -45,7 +50,8 @@ static lv_obj_t *s_plan_reset;
 static lv_obj_t *s_plan_line2;
 static lv_obj_t *s_plan_line3;
 static lv_obj_t *s_plan_msg;
-static lv_obj_t *s_bar;
+static lv_obj_t *s_ring;
+static lv_obj_t *s_ring_caption;
 
 // 余额卡片
 static lv_obj_t *s_balance_line;
@@ -62,6 +68,8 @@ static uint16_t s_shown_plan_seq;
 static uint16_t s_shown_balance_seq;
 static bool     s_shown_valid;
 static int64_t  s_build_ms; // 首次请求迟迟不回时，用它把 "Updating..." 换成"重试中"
+static unsigned s_ring_window; // 0=5h 1=Week 2=Month
+static plan_state_t s_ring_plan; // 最近一次套餐快照，供环轮换时重画
 
 static void show(lv_obj_t *obj, bool visible) {
     if (obj == NULL) return;
@@ -72,20 +80,25 @@ static void show(lv_obj_t *obj, bool visible) {
     }
 }
 
-// 进度条宽度：只有 volc_view 给出合法千分比时才画。
-static void render_bar(int permille) {
-    if (s_bar == NULL) return;
-    if (permille < 0) {
-        show(s_bar, false);
-        return;
+// 把某个窗口的已用比例画成环，并把该窗口标签+百分比写进环中心。
+// 三窗共用的千分比来自 volc_view，页面只管贴到 LVGL 对象上。
+static void render_ring(const plan_state_t *plan) {
+    if (s_ring == NULL) return;
+    const volc_plan_line_t line = (volc_plan_line_t)s_ring_window;
+    const int permille = volc_view_plan_permille_for(plan, line);
+
+    char buf[24];
+    const bool ok = volc_view_plan_ring_caption(plan, line, buf, sizeof buf);
+
+    show(s_ring, permille > 0);
+    show(s_ring_caption, ok);
+    if (permille > 0) {
+        // 整圈 360° 对应 1000‰，从 3 点方向顺时针填充（LVGL 角度 90° 在正下方）。
+        lv_arc_set_angles(s_ring, 0, (permille * 360) / 1000);
     }
-    const int width = VOLC_BAR_W * permille / 1000;
-    if (width <= 0) {
-        show(s_bar, false);
-        return;
+    if (ok) {
+        lv_label_set_text(s_ring_caption, buf);
     }
-    lv_obj_set_size(s_bar, width, VOLC_BAR_H);
-    show(s_bar, true);
 }
 
 // 卡片里"有数据"与"没数据"是两套控件：没数据时整块数字都藏起来，只留一句
@@ -117,7 +130,11 @@ static void render_plan_card(volc_view_state_t state, const plan_state_t *plan) 
     if (line3_ok) lv_label_set_text(s_plan_line3, buf);
     show(s_plan_line3, line3_ok);
 
-    render_bar(has_data ? volc_view_plan_permille(plan) : -1);
+    // 环跟着当前选中的窗口；快照留一份给轮换定时器，避免它直接读共享数据。
+    if (plan != NULL) {
+        s_ring_plan = *plan;
+    }
+    render_ring(has_data ? &s_ring_plan : NULL);
 
     const char *message = has_data ? NULL : volc_view_message(state);
     show(s_plan_msg, message != NULL);
@@ -203,6 +220,11 @@ static void tick(lv_timer_t *timer) {
 
     s_ticks++;
     const bool battery_due = (s_ticks % VOLC_BATTERY_EVERY) == 0u;
+    const bool ring_due = (s_ticks % VOLC_RING_EVERY) == 0u;
+    if (ring_due) {
+        s_ring_window = (s_ring_window + 1u) % 3u;
+        render_ring(s_ring_plan.has_data ? &s_ring_plan : NULL);
+    }
 
     wifi_status_snapshot_t wifi;
     app_data_t data;
@@ -251,23 +273,41 @@ void page_volc_build(void) {
     lv_obj_t *plan_card = ui_product_card(s_scr, 16, 74, 208, 108, UI_P_CARD);
     ui_product_seal_bar(s_scr, 16, 74, 6, 108);
 
-    s_plan_header = ui_product_text(plan_card, 16, 6, 176, 18, "", &lv_font_montserrat_14,
-                                    UI_P_INK);
-    s_plan_line1 = ui_product_text(plan_card, 16, 26, 176, 16, "", &lv_font_montserrat_14,
-                                   UI_P_INK);
-    // 进度条底槽恒在；已用部分按千分比覆盖在上面，宽度为 0 时隐藏。
-    (void)ui_product_card(plan_card, VOLC_BAR_X, VOLC_BAR_Y, VOLC_BAR_W, VOLC_BAR_H,
-                          UI_P_RULE);
-    s_bar = ui_product_card(plan_card, VOLC_BAR_X, VOLC_BAR_Y, VOLC_BAR_W, VOLC_BAR_H,
-                            UI_P_SEAL);
-    s_plan_reset = ui_product_text(plan_card, 16, 52, 176, 16, "", &lv_font_montserrat_14,
-                                   UI_P_MUTED);
-    s_plan_line2 = ui_product_text(plan_card, 16, 70, 176, 16, "", &lv_font_montserrat_14,
-                                   UI_P_MUTED);
-    s_plan_line3 = ui_product_text(plan_card, 16, 88, 176, 16, "", &lv_font_montserrat_14,
-                                   UI_P_MUTED);
-    s_plan_msg = ui_product_text(plan_card, 16, 34, 176, 40, "", &lv_font_montserrat_14,
-                                 UI_P_MUTED);
+    // ---- 环形额度：左侧弧线 + 中心文字 ----
+    s_ring = lv_arc_create(plan_card);
+    lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(s_ring, VOLC_RING_X, VOLC_RING_Y);
+    lv_obj_set_size(s_ring, VOLC_RING_SIZE, VOLC_RING_SIZE);
+    lv_arc_set_range(s_ring, 0, 1000);
+    lv_arc_set_bg_angles(s_ring, 0, 360);
+    lv_arc_set_angles(s_ring, 0, 0);
+    lv_obj_set_style_arc_width(s_ring, VOLC_RING_WIDTH, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(s_ring, lv_color_hex(UI_P_RULE), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_ring, VOLC_RING_WIDTH, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(s_ring, lv_color_hex(UI_P_SEAL), LV_PART_INDICATOR);
+    lv_obj_set_style_pad_all(s_ring, 0, 0);
+    // 纯展示：去掉旋钮与点击，避免这条弧线抢焦点或改变按键行为。
+    lv_obj_set_style_opa(s_ring, LV_OPA_TRANSP, LV_PART_KNOB);
+    lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_CLICKABLE);
+
+    // 环中心文字单独放 label（LVGL 的 arc 没有中心 label 部件）。
+    s_ring_caption = ui_product_text(plan_card, VOLC_RING_X, VOLC_RING_Y + 18,
+                                     VOLC_RING_SIZE, 18, "", &lv_font_montserrat_14,
+                                     UI_P_INK);
+    lv_obj_set_style_text_align(s_ring_caption, LV_TEXT_ALIGN_CENTER, 0);
+
+    s_plan_header = ui_product_text(plan_card, VOLC_TEXT_X, 6, VOLC_TEXT_W, 18, "",
+                                    &lv_font_montserrat_14, UI_P_INK);
+    s_plan_line1 = ui_product_text(plan_card, VOLC_TEXT_X, 26, VOLC_TEXT_W, 16, "",
+                                   &lv_font_montserrat_14, UI_P_INK);
+    s_plan_reset = ui_product_text(plan_card, VOLC_TEXT_X, 52, VOLC_TEXT_W, 16, "",
+                                   &lv_font_montserrat_14, UI_P_MUTED);
+    s_plan_line2 = ui_product_text(plan_card, VOLC_TEXT_X, 70, VOLC_TEXT_W, 16, "",
+                                   &lv_font_montserrat_14, UI_P_MUTED);
+    s_plan_line3 = ui_product_text(plan_card, VOLC_TEXT_X, 88, VOLC_TEXT_W, 16, "",
+                                   &lv_font_montserrat_14, UI_P_MUTED);
+    s_plan_msg = ui_product_text(plan_card, VOLC_TEXT_X, 34, VOLC_TEXT_W, 40, "",
+                                 &lv_font_montserrat_14, UI_P_MUTED);
     lv_obj_set_style_text_align(s_plan_msg, LV_TEXT_ALIGN_CENTER, 0);
 
     // ---- 余额卡片 ----
@@ -315,7 +355,8 @@ void page_volc_destroy(void) {
     s_plan_line2 = NULL;
     s_plan_line3 = NULL;
     s_plan_msg = NULL;
-    s_bar = NULL;
+    s_ring = NULL;
+    s_ring_caption = NULL;
     s_balance_line = NULL;
     s_balance_detail = NULL;
     s_balance_msg = NULL;
@@ -323,4 +364,6 @@ void page_volc_destroy(void) {
     s_hint = NULL;
     s_ticks = 0;
     s_shown_valid = false;
+    s_ring_window = 0;
+    memset(&s_ring_plan, 0, sizeof s_ring_plan);
 }

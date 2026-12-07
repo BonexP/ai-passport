@@ -61,9 +61,15 @@ typedef enum {
 bool volc_view_plan_line(const plan_state_t *plan, volc_plan_line_t line, char *buf, size_t cap);
 // "reset 18:00"。ResetTime 缺失、越界或时:分为非法值时返回 false，不编一个钟点。
 bool volc_view_plan_reset(const plan_state_t *plan, char *buf, size_t cap);
-// 五小时窗口的已用比例，用于 2 px 进度条。窗口缺失、额度 <= 0 时返回 -1
-// （页面据此隐藏进度条）。返回值夹在 0..1000，超额按 1000 画。
+// 窗口的已用比例，用于环形额度展示。窗口缺失、额度 <= 0 时返回 -1
+// （页面据此隐藏弧线）。返回值夹在 0..1000，超额按 1000 画。
 int volc_view_plan_permille(const plan_state_t *plan);
+int volc_view_plan_permille_for(const plan_state_t *plan, volc_plan_line_t line);
+
+// 环形中心文字：把窗口的千分比与该窗口的已用 AFP 关联到环上，如 "5h 25%"。
+// 窗口缺失、额度 <= 0、缓冲不足时返回 false（页面隐藏中心文字）。
+bool volc_view_plan_ring_caption(const plan_state_t *plan, volc_plan_line_t line, char *buf,
+                                 size_t cap);
 
 // 余额卡片。"Balance 77.01 CNY" / "Cash 83.01  Arrears 0.00"。
 bool volc_view_balance_line(const balance_state_t *balance, char *buf, size_t cap);
