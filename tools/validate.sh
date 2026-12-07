@@ -231,6 +231,10 @@ run_static_checks() {
         -o "${test_dir}/test_page_router"
     "${test_dir}/test_page_router"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_volc_longpress.c main/page_router.c \
+        -o "${test_dir}/test_volc_longpress"
+    "${test_dir}/test_volc_longpress"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_page_ring.c main/page_ring.c \
         -o "${test_dir}/test_page_ring"
     "${test_dir}/test_page_ring"

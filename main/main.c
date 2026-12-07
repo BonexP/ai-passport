@@ -29,6 +29,7 @@
 #include "page_usage.h"
 #include "page_quote.h"
 #include "page_volc.h"
+#include "page_volc_ring.h"
 #include "page_weather.h"
 #include "ui_pixel.h"
 #include "wifi_profile_service.h"
@@ -277,6 +278,12 @@ static void leave_product_page(page_id_t page) {
         net_worker_set_visible(NET_SOURCE_BALANCE, false);
         page_volc_destroy();
         break;
+    case PAGE_VOLC_RING:
+        // 第二视图复用同两个数据源：只拆页面，源由 enter 时重新声明。
+        net_worker_set_visible(NET_SOURCE_PLAN, false);
+        net_worker_set_visible(NET_SOURCE_BALANCE, false);
+        page_volc_ring_destroy();
+        break;
     default:
         break; // 状态页/菜单/配网不是产品页，由调用方各自处理
     }
@@ -315,6 +322,19 @@ static void page_switch(page_id_t target) {
     case PAGE_VOLC:
         enter_volc_page();
         break;
+    case PAGE_VOLC_RING:
+        page_volc_ring_build();
+        s_page = PAGE_VOLC_RING;
+        // 两个视图共享数据源，切到环页后照旧保持刷新。
+        if (!app_time_is_valid()) (void)app_time_start();
+        if (net_worker_start() != ESP_OK) {
+            ESP_LOGE(TAG, "网络任务启动失败: %s", esp_err_to_name(ESP_FAIL));
+        }
+        net_worker_set_visible(NET_SOURCE_PLAN, true);
+        net_worker_set_visible(NET_SOURCE_BALANCE, true);
+        net_worker_request_refresh(NET_SOURCE_PLAN);
+        net_worker_request_refresh(NET_SOURCE_BALANCE);
+        break;
     default:
         // 环里不该出现别的页；不改状态是这里唯一安全的处理。
         break;
@@ -344,6 +364,8 @@ const char *diag_page_name(page_id_t page) {
         return "quote";
     case PAGE_VOLC:
         return "volc";
+    case PAGE_VOLC_RING:
+        return "volc_ring";
     case PAGE_MENU:
         return "menu";
     case PAGE_DEMO:
@@ -365,7 +387,7 @@ bool diag_services_paused(void) {
 
 bool diag_page_switch(page_id_t target, char *err, size_t cap) {
     if (target != PAGE_STATUS && target != PAGE_WEATHER && target != PAGE_USAGE &&
-        target != PAGE_QUOTE && target != PAGE_VOLC) {
+        target != PAGE_QUOTE && target != PAGE_VOLC && target != PAGE_VOLC_RING) {
         diag_set_err(err, cap, "target page is not a product page");
         return false;
     }
@@ -373,7 +395,7 @@ bool diag_page_switch(page_id_t target, char *err, size_t cap) {
     // 真正的判定在锁内再做一次：s_page 由按键任务在锁内改写，只有锁内读到的
     // 才是与 page_switch 一致的那份状态。
     if (s_page != PAGE_STATUS && s_page != PAGE_WEATHER && s_page != PAGE_USAGE &&
-        s_page != PAGE_QUOTE && s_page != PAGE_VOLC) {
+        s_page != PAGE_QUOTE && s_page != PAGE_VOLC && s_page != PAGE_VOLC_RING) {
         diag_set_err(err, cap, "current page is not a product page");
         return false;
     }
@@ -384,7 +406,7 @@ bool diag_page_switch(page_id_t target, char *err, size_t cap) {
 
     bool ok = true;
     if (s_page != PAGE_STATUS && s_page != PAGE_WEATHER && s_page != PAGE_USAGE &&
-        s_page != PAGE_QUOTE && s_page != PAGE_VOLC) {
+        s_page != PAGE_QUOTE && s_page != PAGE_VOLC && s_page != PAGE_VOLC_RING) {
         // 复核：从快速判断到这里之间，用户可能已经长按进了配网/菜单。
         diag_set_err(err, cap, "current page is not a product page");
         ok = false;
@@ -414,7 +436,7 @@ static void process_input(const input_event_t *input) {
     if (route == ROUTE_TO_STATUS) {
         if (!bsp_lvgl_lock(500)) return;
         if (s_page == PAGE_WEATHER || s_page == PAGE_USAGE || s_page == PAGE_QUOTE ||
-            s_page == PAGE_VOLC) {
+            s_page == PAGE_VOLC || s_page == PAGE_VOLC_RING) {
             // 长按 OK 从任一产品页回状态页：统一走 page_switch，
             // 免得每加一页就在这里多一个分支、并忘了关掉该页的数据源。
             page_switch(PAGE_STATUS);
@@ -427,6 +449,17 @@ static void process_input(const input_event_t *input) {
             status_page_build();
             s_page = PAGE_STATUS;
         }
+        bsp_lvgl_unlock();
+        return;
+    }
+
+    // 火山页长按 UP：当前视图 ↔ 额度环视图。复用 page_switch 保持数据源
+    // 的开关与销毁逻辑单一来源；纯逻辑路由/视图关系由 page_router 主机测试覆盖。
+    if (route == ROUTE_TO_VOLC_NEXT) {
+        const page_id_t target = page_volc_view_next(s_page);
+        if (target == s_page) return;
+        if (!bsp_lvgl_lock(500)) return;
+        page_switch(target);
         bsp_lvgl_unlock();
         return;
     }

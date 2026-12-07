@@ -65,6 +65,7 @@ idf_component_register(
          "page_usage.c"
          "page_quote.c"
          "page_volc.c"
+         "page_volc_ring.c"
          "page_ring.c"
          ${DIAG_REPL_SRCS}
     INCLUDE_DIRS "."

@@ -81,7 +81,9 @@ static void test_volc_page_matches_the_weather_table_but_refreshes_itself(void) 
     assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_DOWN_CLICK) == ROUTE_PAGE_PREV);
     assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_OK_CLICK) == ROUTE_REFRESH_VOLC);
     assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_OK_LONG) == ROUTE_TO_STATUS);
-    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_UP_LONG) == ROUTE_IGNORE);
+    // 火山页把原本闲置的长按 UP 改作两个视图之间的切换；配网入口仍只在状态页。
+    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_UP_LONG) == ROUTE_TO_VOLC_NEXT);
+    assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_UP_LONG) != ROUTE_TO_PROVISION);
     assert(page_router_resolve(PAGE_VOLC, DEMO_NAV_INPUT_OTHER) == ROUTE_IGNORE);
 
     // 四个产品页的刷新动作必须互不相同，否则 OK 键会去刷错源。
@@ -91,8 +93,7 @@ static void test_volc_page_matches_the_weather_table_but_refreshes_itself(void) 
     assert(volc != page_router_resolve(PAGE_QUOTE, DEMO_NAV_INPUT_OK_CLICK));
 
     const demo_nav_input_t inputs[] = {DEMO_NAV_INPUT_OTHER, DEMO_NAV_INPUT_UP_CLICK,
-                                       DEMO_NAV_INPUT_DOWN_CLICK, DEMO_NAV_INPUT_OK_LONG,
-                                       DEMO_NAV_INPUT_UP_LONG};
+                                       DEMO_NAV_INPUT_DOWN_CLICK, DEMO_NAV_INPUT_OK_LONG};
     for (size_t i = 0; i < sizeof inputs / sizeof inputs[0]; i++) {
         assert(page_router_resolve(PAGE_VOLC, inputs[i]) ==
                page_router_resolve(PAGE_WEATHER, inputs[i]));
@@ -135,7 +136,8 @@ static void test_demo_page_forwards_and_exits(void) {
 
 static void test_table_is_total(void) {
     const page_id_t pages[] = { PAGE_STATUS, PAGE_WEATHER, PAGE_USAGE, PAGE_QUOTE,
-                                PAGE_MENU, PAGE_DEMO, PAGE_PROVISION };
+                                PAGE_VOLC, PAGE_VOLC_RING, PAGE_MENU, PAGE_DEMO,
+                                PAGE_PROVISION };
     const demo_nav_input_t inputs[] = { DEMO_NAV_INPUT_OTHER, DEMO_NAV_INPUT_UP_CLICK,
                                         DEMO_NAV_INPUT_DOWN_CLICK, DEMO_NAV_INPUT_OK_CLICK,
                                         DEMO_NAV_INPUT_OK_LONG, DEMO_NAV_INPUT_UP_LONG };
@@ -160,6 +162,10 @@ static void test_table_is_total(void) {
                 assert(route == ROUTE_IGNORE || route == ROUTE_TO_STATUS ||
                        route == ROUTE_PAGE_NEXT || route == ROUTE_PAGE_PREV ||
                        route == ROUTE_REFRESH_QUOTE);
+            } else if (pages[p] == PAGE_VOLC || pages[p] == PAGE_VOLC_RING) {
+                assert(route == ROUTE_IGNORE || route == ROUTE_TO_STATUS ||
+                       route == ROUTE_PAGE_NEXT || route == ROUTE_PAGE_PREV ||
+                       route == ROUTE_REFRESH_VOLC || route == ROUTE_TO_VOLC_NEXT);
             } else if (pages[p] == PAGE_PROVISION) {
                 assert(route == ROUTE_IGNORE || route == ROUTE_PROVISION_EXIT);
             } else if (pages[p] == PAGE_MENU) {

@@ -16,6 +16,7 @@ typedef enum {
     PAGE_USAGE,      // AMD 用量页（产品页环的一员，P5.6）
     PAGE_QUOTE,      // 行情页（产品页环的一员，P3.5）
     PAGE_VOLC,       // 火山引擎页（产品页环的一员，P6.6）
+    PAGE_VOLC_RING,  // 火山引擎页的第二视图：套餐额度环（只在此页内切换）
     PAGE_MENU,       // 菜单（硬件自检入口，不在产品页环里）
     PAGE_DEMO,       // 某个演示页
     PAGE_PROVISION,  // 配网态（复用状态页的屏幕）
@@ -33,6 +34,8 @@ typedef enum {
     ROUTE_REFRESH_USAGE,   // 用量页单击 OK：请求立即刷新
     ROUTE_REFRESH_QUOTE,   // 行情页单击 OK：请求立即刷新
     ROUTE_REFRESH_VOLC,    // 火山引擎页单击 OK：同时刷新套餐与余额两个源
+    ROUTE_TO_VOLC_NEXT,   // 火山页两个视图之间切换（当前页 ↔ 额度环页）
+    ROUTE_VOLC_RING_MOVE, // 额度环视图内切换 5h / Week / Month 窗口
     ROUTE_MENU_MOVE,     // 菜单光标移动（交给 demo_navigation）
     ROUTE_MENU_ENTER,    // 进入选中项（交给 demo_navigation 判定可用性）
     ROUTE_DEMO_KEY,      // 转发给当前页
@@ -40,3 +43,7 @@ typedef enum {
 } route_action_t;
 
 route_action_t page_router_resolve(page_id_t page, demo_nav_input_t input);
+
+// 火山引擎页两个视图之间切换。只在 PAGE_VOLC / PAGE_VOLC_RING 之间往返，
+// 其他页原样返回（调用方据此忽略）。纯逻辑，主机可测。
+page_id_t page_volc_view_next(page_id_t page);
