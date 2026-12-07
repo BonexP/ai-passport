@@ -2,6 +2,7 @@
 #include "quote_view.h"
 
 #include <stdio.h>
+#include <string.h>
 
 // 页面文案一律 ASCII：Montserrat 没有中文字形，中文只出现在源码注释里
 // （见 docs/development/engineering/coding-conventions.md 的字体清单）。
@@ -101,6 +102,66 @@ bool quote_view_status_line(quote_view_state_t state, quote_status_t status, int
             n = snprintf(buf, cap, "Updated %d min ago", (int)minutes);
         } else {
             n = snprintf(buf, cap, "Updated %d h ago", (int)(minutes / 60));
+        }
+    }
+    if (n < 0 || (size_t)n >= cap) {
+        buf[0] = '\0';
+        return false;
+    }
+    return true;
+}
+
+char quote_view_trend(int64_t value_1e4) {
+    if (value_1e4 > 0) return '^';
+    if (value_1e4 < 0) return 'v';
+    return ' ';
+}
+
+// 成交额原串 → ASCII 单位（B/M/k 或 B/W），全部整数运算。
+// 与 quote_format_amount 同一套量纲：美股原串是美元，A 股原串是万元。
+bool quote_view_amount(const char *code, const char *amount_raw, char *buf, size_t cap) {
+    if (buf == NULL || cap == 0) {
+        return false;
+    }
+    buf[0] = '\0';
+    if (code == NULL || amount_raw == NULL) {
+        return false;
+    }
+
+    int64_t value = 0;
+    for (const char *p = amount_raw; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        value = value * 10 + (*p - '0');
+        // 守住 int64 上界：超过 ~9e17 元直接判无效，避免网络脏数据溢出。
+        if (value > 900000000000000000LL) return false;
+    }
+
+    const bool is_us = (strncmp(code, "us", 2) == 0);
+    int n;
+    if (is_us) {
+        if (value >= 1000000000) {
+            n = snprintf(buf, cap, "$%lld.%lldB", (long long)(value / 1000000000),
+                         (long long)((value / 100000000) % 10));
+        } else if (value >= 1000000) {
+            n = snprintf(buf, cap, "$%lld.%lldM", (long long)(value / 1000000),
+                         (long long)((value / 100000) % 10));
+        } else if (value >= 1000) {
+            n = snprintf(buf, cap, "$%lld.%lldk", (long long)(value / 1000),
+                         (long long)((value / 100) % 10));
+        } else {
+            n = snprintf(buf, cap, "$%lld", (long long)value);
+        }
+    } else {
+        // A 股原串单位万元：>=1e4 万元（1 亿）记作 "X.XY B"，否则 "X.XW"。
+        // 'B' =  billion (亿), 'W' = 万，均为 ASCII，Montserrat 可直接显示。
+        if (value >= 10000) {
+            n = snprintf(buf, cap, "%lld.%lldB", (long long)(value / 10000),
+                         (long long)((value / 1000) % 10));
+        } else {
+            n = snprintf(buf, cap, "%lld.%lldW", (long long)(value / 10),
+                         (long long)(value % 10));
         }
     }
     if (n < 0 || (size_t)n >= cap) {

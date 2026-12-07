@@ -4,12 +4,13 @@
 // "卡片为什么是空的"本身就是这个页面的主要用途之一，状态机决定用户看到的是
 // "没联网"还是"等校时"，而这些分支都能在主机上逐格断言，不需要屏幕。
 //
-// 三条规则，都写进了测试：
+// 四条规则，都写进了测试：
 //   1. 失败不清空数据。有数据时 quote_view_state 永远返回 DATA；最近一次请求
 //      失败只由状态行补充说明，已取到的行情照常显示（同 usage_view 第 1 条规则）。
 //   2. 所有函数不 include ESP-IDF / LVGL，可在主机编译（同 quote_source）。
 //   3. 文案全 ASCII：默认字体 Montserrat 没有中文字形，中文只出现在源码注释里
 //      （见 docs/development/engineering/coding-conventions.md 的字体清单）。
+//   4. 涨跌用 ASCII 箭头（^ / v）标记，颜色由页面套用；数据本身不携带颜色。
 #pragma once
 
 #include <stdbool.h>
@@ -53,3 +54,12 @@ bool quote_view_row(const quote_item_t *item, const char *code, char *buf, size_
 // fetched_epoch 目前可忽略（行情不做持久化）；status 保留在签名里供页面统一调用。
 bool quote_view_status_line(quote_view_state_t state, quote_status_t status,
                             int64_t age_ms, int32_t fetched_epoch, char *buf, size_t cap);
+
+// 涨跌方向：>0 返回 '^'（涨），<0 返回 'v'（跌），==0 返回 ' '（平）。
+// 页面据此选颜色并前置箭头，无需自己解析定点数符号。
+char quote_view_trend(int64_t value_1e4);
+
+// 成交额 → ASCII 单位文案。与 quote_format_amount 同一量纲（美股原串是美元，
+// A 股/ETF 是万元），但单位全 ASCII：美元 B/M/k，A 股 B(亿)/W(万)，不引入
+// 中文字形。缓冲不足返回 false 并置 buf 为空串。
+bool quote_view_amount(const char *code, const char *amount_raw, char *buf, size_t cap);

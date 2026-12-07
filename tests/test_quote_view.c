@@ -102,6 +102,41 @@ static void test_row_rejects_invalid_and_short_buffer(void) {
     assert(tiny[0] == '\0');
 }
 
+static void test_trend_and_amount(void) {
+    // 涨跌方向：涨 '^'、跌 'v'、平 ' '。
+    assert(quote_view_trend(41200) == '^');
+    assert(quote_view_trend(-41200) == 'v');
+    assert(quote_view_trend(0) == ' ');
+
+    char buf[32];
+    // 美股：与 quote_format_amount 同量纲，但单位全 ASCII。
+    assert(quote_view_amount("usNVDA", "52678055451", buf, sizeof buf));
+    assert(strcmp(buf, "$52.6B") == 0);
+    assert(quote_view_amount("usNVDA", "1500000", buf, sizeof buf));
+    assert(strcmp(buf, "$1.5M") == 0);
+    assert(quote_view_amount("usNVDA", "2500", buf, sizeof buf));
+    assert(strcmp(buf, "$2.5k") == 0);
+    assert(quote_view_amount("usNVDA", "999", buf, sizeof buf));
+    assert(strcmp(buf, "$999") == 0);
+
+    // A 股：原串万元 → ASCII 单位 B(亿)/W(万)。
+    assert(quote_view_amount("sh000001", "55046378", buf, sizeof buf));
+    assert(strcmp(buf, "5504.6B") == 0);
+    assert(quote_view_amount("sh000001", "35000", buf, sizeof buf));
+    assert(strcmp(buf, "3.5B") == 0);
+    assert(quote_view_amount("sh000001", "2345", buf, sizeof buf));
+    assert(strcmp(buf, "234.5W") == 0);
+
+    // 坏输入/小缓冲不会留下半截文案。
+    assert(!quote_view_amount("usNVDA", "12x", buf, sizeof buf));
+    assert(buf[0] == '\0');
+    assert(!quote_view_amount(NULL, "123", buf, sizeof buf));
+    assert(!quote_view_amount("usNVDA", "123", NULL, 0));
+    char tiny[4];
+    assert(!quote_view_amount("usNVDA", "52678055451", tiny, sizeof tiny));
+    assert(tiny[0] == '\0');
+}
+
 static void test_status_line_without_data(void) {
     char buf[64];
     const quote_view_state_t states[] = {QUOTE_VIEW_NO_NET, QUOTE_VIEW_WAIT_TIME,
@@ -166,6 +201,7 @@ int main(void) {
     test_messages_cover_every_state();
     test_row_formats_real_values();
     test_row_rejects_invalid_and_short_buffer();
+    test_trend_and_amount();
     test_status_line_without_data();
     test_status_line_with_data();
     puts("test_quote_view: PASS");

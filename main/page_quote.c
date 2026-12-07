@@ -3,10 +3,12 @@
 // 渲染只读两份快照：Wi-Fi（是否连着网）与 app_data（行情记录 + 状态）。
 // 所有判断都在 quote_view（纯逻辑、有主机测试），本文件只把文案贴到 label 上。
 //
-// 版面（240x320），沿用产品视觉壳 ui_product（不是 demo 测试外壳）：
+// 版面（240x320），沿用产品视觉壳 ui_product（不是 demo 测试外壳），按股票行情
+// 软件排版：8 行紧凑表（保留全部 8 个自选标的，字号可读，无需新字库）：
 //   页眉   AI PASSPORT / 电量
-//   标题   Quotes
-//   8 格   每格两行：上行「名称  现价  涨跌幅」，下行「涨跌额  成交额」
+//   标题   Quotes + 更新时间
+//   8 行   每行两列对齐：左「名称  现价」，右「涨跌额/涨幅(箭头+显式符号)」与成交额
+//   每行   1px 分隔线；涨用印章红、跌用墨绿、平用次级灰；价格用大字号
 //   页脚   OK refresh   UP/DOWN page
 //
 // 名称用 app_config 的 ASCII label（价格数据里带的是 GBK 中文名，不进显示缓冲，
@@ -33,10 +35,16 @@
 #define QUOTE_ROW_H         28
 #define QUOTE_ROW_Y0        70   // 标题(36..60)与分隔线(66)之后起排
 
+// 墨绿（跌色）：视觉壳里没有，就近取墨色系作 muted 绿灰，避免新增调色板。
+#define QUOTE_DOWN_COLOR    0x2E5E4A
+
+// 每行 4 个独立 label：名称 / 现价 / 涨跌 / 成交额，各自着色与对齐。
+enum { QUOTE_COL_NAME, QUOTE_COL_PRICE, QUOTE_COL_CHANGE, QUOTE_COL_AMOUNT, QUOTE_COLS };
+
 static lv_obj_t *s_scr;
 static lv_obj_t *s_battery;
 static lv_obj_t *s_title;
-static lv_obj_t *s_rows[QUOTE_ROW_COUNT][2]; // [i][0] 上行，[i][1] 下行
+static lv_obj_t *s_rows[QUOTE_ROW_COUNT][QUOTE_COLS];
 static lv_obj_t *s_hint;
 static lv_timer_t *s_timer;
 
@@ -66,25 +74,39 @@ static void fmt_price2(int64_t v_1e4, char *buf, size_t cap) {
 }
 
 static void render_row(int index, const quote_item_t *item, const char *code) {
-    // label/price/pct 各带最多 23 字符，加上列宽填充最坏约 72 字节；
-    // 留出余量，避免 -Werror=format-truncation 把合法配置判成编译错误。
-    char upper[80], lower[64];
-    if (item != NULL && item->valid) {
-        char price[24], pct[24], change[24], amount[32];
-        fmt_price2(item->price_1e4, price, sizeof price);
-        fmt_price2(item->change_1e4, change, sizeof change);
-        quote_format_pct(item->pct_1e4, pct, sizeof pct);
-        quote_format_amount(code, item->amount, amount, sizeof amount);
-        snprintf(upper, sizeof upper, "%-10s %10s  %s", item->label, price, pct);
-        snprintf(lower, sizeof lower, "  %s  %s", change, amount);
-        lv_label_set_text(s_rows[index][0], upper);
-        lv_label_set_text(s_rows[index][1], lower);
-        show(s_rows[index][0], true);
-        show(s_rows[index][1], true);
-    } else {
-        show(s_rows[index][0], false);
-        show(s_rows[index][1], false);
+    if (item == NULL || !item->valid) {
+        for (int c = 0; c < QUOTE_COLS; c++) show(s_rows[index][c], false);
+        return;
     }
+
+    char price[24], pct[24], change[24], amount[32];
+    fmt_price2(item->price_1e4, price, sizeof price);
+    fmt_price2(item->change_1e4, change, sizeof change);
+    quote_format_pct(item->pct_1e4, pct, sizeof pct);
+    quote_view_amount(code, item->amount, amount, sizeof amount);
+
+    const char trend = quote_view_trend(item->pct_1e4);
+    uint32_t trend_color = UI_P_MUTED;
+    if (trend == '^') {
+        trend_color = UI_P_SEAL; // 涨：印章红
+    } else if (trend == 'v') {
+        trend_color = QUOTE_DOWN_COLOR; // 跌：墨绿
+    }
+
+    // 涨跌额带显式符号，涨跌幅 quote_format_pct 已带 '-'（涨时补 '+'），
+    // 前置 ASCII 箭头，列宽固定的 monospace 排列交给 label 对齐。
+    char chg[40];
+    const char *sign = (item->change_1e4 > 0) ? "+" : "";
+    snprintf(chg, sizeof chg, "%c %s%s  %s%s", trend, sign, change,
+             item->pct_1e4 > 0 ? "+" : "", pct);
+
+    lv_label_set_text(s_rows[index][QUOTE_COL_NAME], item->label);
+    lv_label_set_text(s_rows[index][QUOTE_COL_PRICE], price);
+    lv_label_set_text(s_rows[index][QUOTE_COL_CHANGE], chg);
+    lv_label_set_text(s_rows[index][QUOTE_COL_AMOUNT], amount);
+    lv_obj_set_style_text_color(s_rows[index][QUOTE_COL_CHANGE],
+                                lv_color_hex(trend_color), 0);
+    for (int c = 0; c < QUOTE_COLS; c++) show(s_rows[index][c], true);
 }
 
 static void render(void) {
@@ -119,8 +141,7 @@ static void render(void) {
     } else {
         // 没有数据：清空所有行，把它们让给大字标题下方的状态文案。
         for (size_t i = 0; i < QUOTE_ROW_COUNT; i++) {
-            show(s_rows[i][0], false);
-            show(s_rows[i][1], false);
+            for (int c = 0; c < QUOTE_COLS; c++) show(s_rows[i][c], false);
         }
     }
 
@@ -191,13 +212,21 @@ void page_quote_build(void) {
 
     for (size_t i = 0; i < QUOTE_ROW_COUNT; i++) {
         const int y = QUOTE_ROW_Y0 + (int)i * QUOTE_ROW_H;
-        s_rows[i][0] = ui_product_text(s_scr, 18, y, 204, 16, "", &lv_font_montserrat_14,
-                                       UI_P_CARD);
-        s_rows[i][1] = ui_product_text(s_scr, 26, y + 14, 196, 14, "", &lv_font_montserrat_14,
-                                       UI_P_DIM);
+        // 行 1：名称（左）+ 现价（右，20pt 大字号）；行 2：涨跌（左）+ 成交额（右）。
+        s_rows[i][QUOTE_COL_NAME] = ui_product_text(s_scr, 18, y + 3, 58, 18, "",
+                                                    &lv_font_montserrat_14, UI_P_INK);
+        s_rows[i][QUOTE_COL_PRICE] = ui_product_text(s_scr, 80, y, 142, 22, "",
+                                                    &lv_font_montserrat_20, UI_P_CARD);
+        lv_obj_set_style_text_align(s_rows[i][QUOTE_COL_PRICE], LV_TEXT_ALIGN_RIGHT, 0);
+        s_rows[i][QUOTE_COL_CHANGE] = ui_product_text(s_scr, 18, y + 15, 122, 14, "",
+                                                     &lv_font_montserrat_14, UI_P_MUTED);
+        s_rows[i][QUOTE_COL_AMOUNT] = ui_product_text(s_scr, 140, y + 15, 82, 14, "",
+                                                     &lv_font_montserrat_14, UI_P_DIM);
+        lv_obj_set_style_text_align(s_rows[i][QUOTE_COL_AMOUNT], LV_TEXT_ALIGN_RIGHT, 0);
+        ui_product_rule(s_scr, 18, y + QUOTE_ROW_H - 1, 204);
     }
 
-    s_hint = ui_product_text(s_scr, 0, 300, 240, 18, "OK refresh   UP/DOWN page",
+    s_hint = ui_product_text(s_scr, 0, 302, 240, 16, "OK refresh   UP/DOWN page",
                              &lv_font_montserrat_14, UI_P_DIM);
     lv_obj_set_style_text_align(s_hint, LV_TEXT_ALIGN_CENTER, 0);
 
@@ -221,8 +250,7 @@ void page_quote_destroy(void) {
     s_battery = NULL;
     s_title = NULL;
     for (size_t i = 0; i < QUOTE_ROW_COUNT; i++) {
-        s_rows[i][0] = NULL;
-        s_rows[i][1] = NULL;
+        for (int c = 0; c < QUOTE_COLS; c++) s_rows[i][c] = NULL;
     }
     s_hint = NULL;
     s_ticks = 0;
