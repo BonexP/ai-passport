@@ -126,6 +126,19 @@ class IdlePolicyWiringTest(unittest.TestCase):
         self.assertNotIn("单一写入者", self.main)
         self.assertNotIn("单一写入者", self.policy_header)
 
+    def test_pm_and_radio_policies_remain_offline_only(self) -> None:
+        # G2/G3 need device current measurements before enabling PM or changing
+        # Wi-Fi power-save. Keep that boundary explicit and host-checkable.
+        defaults = read("sdkconfig.defaults")
+        self.assertNotIn("CONFIG_PM_ENABLE=y", defaults)
+        for source in (self.main, self.owner):
+            self.assertNotIn("esp_pm_configure(", source)
+            self.assertNotIn("esp_pm_lock", source)
+            self.assertNotIn("esp_wifi_set_ps(", source)
+        self.assertIn("LOW_POWER_STAGE_LIGHT_SLEEP", self.policy_header)
+        self.assertIn("LOW_POWER_STAGE_DEEP_SLEEP", self.policy_header)
+        self.assertIn("low_power_stage_action", self.policy_header)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -86,6 +86,54 @@ int main(void) {
                                    + LOW_POWER_DIM_AFTER_US)
            == LOW_POWER_STAGE_DIM);
 
+    // 熄灭后继续空闲:30 秒进浅睡,再 2 分钟进深睡;两个阶段背光都保持熄灭。
+    low_power_policy_t s;
+    low_power_policy_init(&s, 0);
+    assert(low_power_policy_update(&s, LOW_POWER_LIGHT_SLEEP_AFTER_US - 1)
+           == LOW_POWER_STAGE_BLANK);
+    assert(low_power_policy_update(&s, LOW_POWER_LIGHT_SLEEP_AFTER_US)
+           == LOW_POWER_STAGE_LIGHT_SLEEP);
+    assert(low_power_stage_backlight(s.stage) == LOW_POWER_BLANK_PERCENT);
+    assert(low_power_policy_update(&s, LOW_POWER_DEEP_SLEEP_AFTER_US - 1)
+           == LOW_POWER_STAGE_LIGHT_SLEEP);
+    assert(low_power_policy_update(&s, LOW_POWER_DEEP_SLEEP_AFTER_US)
+           == LOW_POWER_STAGE_DEEP_SLEEP);
+    assert(low_power_stage_backlight(s.stage) == LOW_POWER_BLANK_PERCENT);
+    // 深睡后保持,不会自己退回浅睡。
+    assert(low_power_policy_update(&s, LOW_POWER_DEEP_SLEEP_AFTER_US + 1000000)
+           == LOW_POWER_STAGE_DEEP_SLEEP);
+
+    // 睡眠动作只在跨过门槛的那一次给出,重复推进不重复触发。
+    assert(low_power_stage_action(LOW_POWER_STAGE_BLANK, LOW_POWER_STAGE_LIGHT_SLEEP)
+           == LOW_POWER_ACTION_LIGHT_SLEEP);
+    assert(low_power_stage_action(LOW_POWER_STAGE_LIGHT_SLEEP,
+                                  LOW_POWER_STAGE_LIGHT_SLEEP)
+           == LOW_POWER_ACTION_NONE);
+    assert(low_power_stage_action(LOW_POWER_STAGE_LIGHT_SLEEP,
+                                  LOW_POWER_STAGE_DEEP_SLEEP)
+           == LOW_POWER_ACTION_DEEP_SLEEP);
+    assert(low_power_stage_action(LOW_POWER_STAGE_DEEP_SLEEP,
+                                  LOW_POWER_STAGE_DEEP_SLEEP)
+           == LOW_POWER_ACTION_NONE);
+    assert(low_power_stage_action(LOW_POWER_STAGE_ACTIVE, LOW_POWER_STAGE_DIM)
+           == LOW_POWER_ACTION_NONE);
+
+    // 深睡阶段任意活动回到 ACTIVE,重新计时;暂停/恢复同样适用。
+    low_power_policy_activity(&s, LOW_POWER_DEEP_SLEEP_AFTER_US + 2000000);
+    assert(s.stage == LOW_POWER_STAGE_ACTIVE);
+    assert(low_power_policy_update(&s, LOW_POWER_DEEP_SLEEP_AFTER_US + 2000000
+                                    + LOW_POWER_DIM_AFTER_US - 1)
+           == LOW_POWER_STAGE_ACTIVE);
+    low_power_policy_suspend(&s);
+    assert(low_power_policy_update(&s, LOW_POWER_DEEP_SLEEP_AFTER_US + 3000000)
+           == LOW_POWER_STAGE_ACTIVE);
+    low_power_policy_activity(&s, LOW_POWER_DEEP_SLEEP_AFTER_US + 3000000);
+    assert(s.stage == LOW_POWER_STAGE_ACTIVE);
+    low_power_policy_resume(&s, LOW_POWER_DEEP_SLEEP_AFTER_US + 3000000);
+    assert(low_power_policy_update(&s, LOW_POWER_DEEP_SLEEP_AFTER_US + 3000000
+                                    + LOW_POWER_LIGHT_SLEEP_AFTER_US)
+           == LOW_POWER_STAGE_LIGHT_SLEEP);
+
     puts("low-power policy stage tests: PASS");
     return 0;
 }

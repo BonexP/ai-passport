@@ -40,6 +40,7 @@ proposals, not implemented behavior.
 | `KEY_GUARD_MAX_US` | 10 s | `main/main.c` | Safety deadline for the post-wake key guard. |
 | `BSP_BL_LEDC_RES` / `BSP_BL_LEDC_FREQ_HZ` | 10 bit / 5,000 Hz | `components/bsp/include/bsp_pins.h` | Backlight PWM resolution and frequency. |
 | `LOW_POWER_DIM_AFTER_US` / `LOW_POWER_BLANK_AFTER_US` | 60 s / 6 min | `main/low_power_policy.h` | Idle thresholds for backlight stages. |
+| `LOW_POWER_LIGHT_SLEEP_AFTER_US` / `LOW_POWER_DEEP_SLEEP_AFTER_US` | 6.5 min / 8.5 min | `main/low_power_policy.h` | Logic-only sleep thresholds; no runtime sleep entry yet. |
 | `LOW_POWER_ACTIVE_PERCENT` / `LOW_POWER_DIM_PERCENT` / `LOW_POWER_BLANK_PERCENT` | 100 / 40 / 0 | `main/low_power_policy.h` | Backlight levels for each stage. |
 | Idle timer period | 1,000,000 us | `main/main.c` | Granularity of `idle_policy_timer_cb()`. |
 | `CONFIG_LV_DEF_REFR_PERIOD` | 20 ms | `sdkconfig.defaults` | LVGL refresh period; a recurring wake source for automatic light sleep. |
@@ -49,23 +50,32 @@ proposals, not implemented behavior.
 ## 3. Gaps and implementation plan
 
 Each item states the goal, affected scope, modules, and verification. G1 phase 1
-is implemented; the remaining items, and the rest of G1, are still pending.
+(backlight staging) is shipped; the G1 sleep stages are implemented as pure
+state-machine logic only. Physical sleep entry, PM and radio policies stay
+pending until current measurements exist.
 
-### G1 - Automatic staged idle policy (phase 1 implemented)
+### G1 - Automatic staged idle policy
 
-- **Delivered:** idle backlight staging only. `main/low_power_policy.{h,c}` holds
-  the pure state machine; `main/power_owner.{h,c}` is the single owner of LEDC
-  writes and policy state under one critical section; `main/main.c` drives it
-  with a 1 s esp_timer and reports key activity. `power_exclusive` pages suspend
-  the policy and resume on exit, including the `stop()` failure path.
-- **Remaining goal:** turn the screen and codec off, then enter light sleep, with
-  deep sleep as a final fallback. An idle policy must never cancel a wake path.
-- **Impact:** `main/main.c` page lifecycle, every page that writes backlight,
-  the LVGL refresh task, and the audio/radio sleep path.
-- **Verification:** host tests already cover stage transitions, activity reset,
-  suspend from ACTIVE/DIM/BLANK, repeated suspend, a stale stage while suspended,
-  and resume. On-device checks are still needed for stage timing, key wake, page
-  exemption and long-idle current.
+- **Delivered (phase 1, runtime):** idle backlight staging.
+  `main/power_owner.{h,c}` is the single owner of LEDC writes and policy state
+  under one critical section; `main/main.c` drives it with a 1 s esp_timer and
+  reports key activity. `power_exclusive` pages suspend the policy and resume on
+  exit, including the `stop()` failure path.
+- **Delivered (phase 2, logic only):** `main/low_power_policy.{h,c}` now models
+  the full chain ACTIVE -> DIM -> BLANK -> LIGHT_SLEEP -> DEEP_SLEEP with wall-clock
+  thresholds (60 s, 6 min, 6.5 min, 8.5 min). `low_power_stage_action()` reports a
+  one-shot sleep action on threshold crossing so a caller cannot repeatedly
+  re-enter sleep. Host tests cover stage transitions, activity reset, suspend from
+  ACTIVE/DIM/BLANK, repeated suspend, stale stages, resume, and one-shot actions.
+- **Not delivered:** no runtime sleep entry. The 1 s timer still applies backlight
+  only. Wiring sleep into the LVGL refresh task, button ADC, audio suspend and the
+  boot wake guard is deferred to on-device work. Automatic light sleep must not
+  cancel a wake path; key wake is the intended source.
+- **Impact when wired:** `main/main.c` page lifecycle, every page that writes
+  backlight, the LVGL refresh task, and the audio/radio sleep path.
+- **Verification:** host tests above pass without hardware. On-device checks are
+  still needed for stage timing, key wake, page exemption, sleep latency and
+  long-idle current.
 
 ### G2 - ESP-IDF power management and automatic light sleep
 

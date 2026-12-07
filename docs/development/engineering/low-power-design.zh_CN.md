@@ -36,6 +36,7 @@
 | `KEY_GUARD_MAX_US` | 10 秒 | `main/main.c` | 唤醒后按键守卫的安全兜底时限。 |
 | `BSP_BL_LEDC_RES` / `BSP_BL_LEDC_FREQ_HZ` | 10 bit / 5,000 Hz | `components/bsp/include/bsp_pins.h` | 背光 PWM 分辨率与频率。 |
 | `LOW_POWER_DIM_AFTER_US` / `LOW_POWER_BLANK_AFTER_US` | 60 秒 / 6 分钟 | `main/low_power_policy.h` | 背光分级的空闲阈值。 |
+| `LOW_POWER_LIGHT_SLEEP_AFTER_US` / `LOW_POWER_DEEP_SLEEP_AFTER_US` | 6.5 分钟 / 8.5 分钟 | `main/low_power_policy.h` | 仅逻辑的睡眠阈值；尚无运行时睡眠接入。 |
 | `LOW_POWER_ACTIVE_PERCENT` / `LOW_POWER_DIM_PERCENT` / `LOW_POWER_BLANK_PERCENT` | 100 / 40 / 0 | `main/low_power_policy.h` | 各阶段的背光百分比。 |
 | 空闲定时器周期 | 1,000,000 us | `main/main.c` | `idle_policy_timer_cb()` 的推进粒度。 |
 | `CONFIG_LV_DEF_REFR_PERIOD` | 20 ms | `sdkconfig.defaults` | LVGL 刷新周期；自动浅睡眠时会成为周期性唤醒源。 |
@@ -44,14 +45,15 @@
 
 ## 3. 缺口与实施计划
 
-每条给出目标、影响范围、模块与验证方式。G1 第一阶段已实现；其余条目与 G1 的后续阶段仍未实现。
+每条给出目标、影响范围、模块与验证方式。G1 第一阶段（背光分级）已上线；G1 的睡眠阶段只实现了纯状态机逻辑。真正的睡眠接入、PM 与射频策略等有电流实测数据后再做。
 
-### G1 — 自动分级空闲策略（第一阶段已实现）
+### G1 — 自动分级空闲策略
 
-- **已交付：** 仅空闲背光分级。`main/low_power_policy.{h,c}` 是纯状态机；`main/power_owner.{h,c}` 在单一临界区内持有策略状态与全部 LEDC 写入；`main/main.c` 用 1 秒 esp_timer 推进并上报按键活动。`power_exclusive` 页进入时暂停策略，退出时恢复，`stop()` 失败分支也会恢复。
-- **剩余目标：** 关闭屏幕与 codec，再进入浅睡眠，并以深睡眠作为最终兜底。空闲策略绝不能取消唤醒路径。
-- **影响范围：** `main/main.c` 页面生命周期、所有会写背光的页面、LVGL 刷新任务，以及音频/射频睡眠路径。
-- **验证方式：** 主机测试已覆盖阶段迁移、活动重置、从 ACTIVE/DIM/BLANK 暂停、重复 suspend、暂停期间陈旧 stage 与恢复。仍需在真机确认阶段时序、按键唤醒、页面豁免与长空闲电流。
+- **已交付（第一阶段，运行时）：** 空闲背光分级。`main/power_owner.{h,c}` 在单一临界区内持有策略状态与全部 LEDC 写入；`main/main.c` 用 1 秒 esp_timer 推进并上报按键活动。`power_exclusive` 页进入时暂停策略，退出时恢复，`stop()` 失败分支也会恢复。
+- **已交付（第二阶段，仅逻辑）：** `main/low_power_policy.{h,c}` 现在建模完整链路 ACTIVE → DIM → BLANK → LIGHT_SLEEP → DEEP_SLEEP，按墙钟时间设置阈值（60 秒、6 分钟、6.5 分钟、8.5 分钟）。`low_power_stage_action()` 在跨过门槛时给出一次性睡眠动作，避免调用方反复入睡。主机测试覆盖阶段迁移、活动重置、从 ACTIVE/DIM/BLANK 暂停、重复 suspend、陈旧 stage、恢复与一次性动作。
+- **未交付：** 没有运行时睡眠接入。1 秒定时器仍然只改背光。把睡眠接入 LVGL 刷新、按键 ADC、音频暂停与开机唤醒守卫留到真机阶段。自动浅睡绝不能取消唤醒路径；按键唤醒是预期唤醒源。
+- **接入后的影响范围：** `main/main.c` 页面生命周期、所有会写背光的页面、LVGL 刷新任务，以及音频/射频睡眠路径。
+- **验证方式：** 上述主机测试无需硬件即可通过。仍需在真机确认阶段时序、按键唤醒、页面豁免、睡眠时延与长空闲电流。
 
 ### G2 — ESP-IDF 电源管理与自动浅睡眠
 
