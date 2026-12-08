@@ -215,6 +215,10 @@ int volc_view_plan_permille(const plan_state_t *plan) {
     return volc_view_plan_permille_for(plan, VOLC_PLAN_LINE_FIVE_HOUR);
 }
 
+bool volc_view_plan_ring_has_ratio(int permille) {
+    return permille >= 0;
+}
+
 bool volc_view_plan_ring_caption(const plan_state_t *plan, volc_plan_line_t line, char *buf,
                                  size_t cap) {
     if (buf == NULL || cap == 0) {

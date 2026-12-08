@@ -29,14 +29,14 @@ static bool s_shown_valid;
 static void render(void) {
     app_data_t data;
     app_data_read(app_data_shared(), &data);
-    const plan_state_t *plan = data.plan.has_data ? &data.plan : NULL;
+    const plan_state_t *plan = data.plan.plan.has_data ? &data.plan.plan : NULL;
     const volc_plan_line_t line = (volc_plan_line_t)s_ring_window;
     const int permille = volc_view_plan_permille_for(plan, line);
 
     char buf[24];
-    if (permille > 0) {
-        // LVGL 9 的角度单位是度（0..360）；range 已设为 0..1000，直接把千分比
-        // 当 value 交给 value_update 换算成指示弧角度。满额 1000 对应整圈 360°。
+    if (volc_view_plan_ring_has_ratio(permille)) {
+        // permille 0 是"已用 0%"，不是"没有数据"：弧仍要显示成空环。
+        // 只有 -1（窗口缺失/额度无效）才藏起来。
         lv_arc_set_value(s_arc, permille);
         lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_HIDDEN);
     } else {

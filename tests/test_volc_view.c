@@ -151,7 +151,8 @@ static void test_long_week_month_plan_lines_are_compact(void) {
 
     char buf[64];
     assert(volc_view_plan_line(&plan, VOLC_PLAN_LINE_WEEK, buf, sizeof buf));
-    assert(strcmp(buf, "Wk 9999.99/10000.00") == 0);
+    // volc_format_afp 会去掉末尾多余的 0：10000.00 显示成 10000.0。
+    assert(strcmp(buf, "Wk 9999.99/10000.0") == 0);
     assert(strlen(buf) <= 19);
 
     assert(volc_view_plan_line(&plan, VOLC_PLAN_LINE_MONTH, buf, sizeof buf));
@@ -208,6 +209,20 @@ static void test_plan_permille_contract(void) {
     assert(volc_view_plan_permille(NULL) == -1);
     assert(volc_view_plan_permille_for(NULL, VOLC_PLAN_LINE_WEEK) == -1);
     assert(volc_view_plan_permille_for(&plan, VOLC_PLAN_LINE_WEEK) == -1);
+}
+
+// 0% 也是有效比例：环要画成空环，不能当成"没有数据"藏掉。
+// 只有 -1（窗口缺失/额度无效）才隐藏弧线。
+static void test_zero_permille_is_a_visible_ratio(void) {
+    plan_state_t plan = full_plan();
+    plan.five_hour.used_1e2 = 0;
+    plan.five_hour.quota_1e2 = 5000;
+
+    assert(volc_view_plan_permille(&plan) == 0);
+    assert(volc_view_plan_ring_has_ratio(0));
+    assert(volc_view_plan_ring_has_ratio(1));
+    assert(volc_view_plan_ring_has_ratio(1000));
+    assert(!volc_view_plan_ring_has_ratio(-1));
 }
 
 // 环中心文字把百分比与该窗口标签关联到弧线；缺失窗口不出字。
@@ -356,6 +371,7 @@ int main(void) {
     test_long_week_month_plan_lines_are_compact();
     test_missing_plan_windows_hide_their_lines();
     test_plan_permille_contract();
+    test_zero_permille_is_a_visible_ratio();
     test_plan_ring_caption();
     test_balance_lines_default_to_cny();
     test_balance_lines_honor_a_currency_field_and_negative_balance();

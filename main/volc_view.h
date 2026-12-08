@@ -66,6 +66,9 @@ bool volc_view_plan_reset(const plan_state_t *plan, char *buf, size_t cap);
 // （页面据此隐藏弧线）。返回值夹在 0..1000，超额按 1000 画。
 int volc_view_plan_permille(const plan_state_t *plan);
 int volc_view_plan_permille_for(const plan_state_t *plan, volc_plan_line_t line);
+// 有效比例包含 0（已用 0%，应画成空环）；只有 -1 才表示窗口缺失/额度无效，
+// 页面这时才隐藏弧线。环视图与套餐卡小环共用这一条判定，避免两处漂移。
+bool volc_view_plan_ring_has_ratio(int permille);
 
 // 环形中心文字：把窗口的千分比与该窗口的已用 AFP 关联到环上，如 "5h 25%"。
 // 窗口缺失、额度 <= 0、缓冲不足时返回 false（页面隐藏中心文字）。
