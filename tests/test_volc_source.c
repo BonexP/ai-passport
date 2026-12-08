@@ -211,6 +211,34 @@ static void test_plan_missing_windows_are_tolerated(void) {
     assert(!plan.monthly.has_data);
 }
 
+// 线上实测：5 小时窗口尚未启用时，服务端给它 SubscribeTime/ResetTime = -1。
+// 这是"没有可显示的重置钟点"，不是坏报文；整份响应仍应解析成功。
+static void test_plan_negative_reset_sentinel_means_no_clock(void) {
+    static const char LIVE_UNUSED_FIVE_HOUR[] =
+        "{\"Result\":{\"PlanType\":\"small\","
+        "\"AFPFiveHour\":{\"Quota\":2000,\"Used\":0,\"SubscribeTime\":-1,\"ResetTime\":-1},"
+        "\"AFPWeekly\":{\"Quota\":7000,\"Used\":3490.9253,"
+        "\"SubscribeTime\":1796572800000,\"ResetTime\":1797177600000},"
+        "\"AFPMonthly\":{\"Quota\":20000,\"Used\":13214.3239,"
+        "\"SubscribeTime\":1794758399000,\"ResetTime\":1797350399000},"
+        "\"AFPDaily\":{\"Quota\":10000,\"Used\":0,"
+        "\"SubscribeTime\":1796659200000,\"ResetTime\":1796745600000}}}";
+
+    plan_state_t plan;
+    assert(volc_parse_plan(LIVE_UNUSED_FIVE_HOUR, &plan));
+    assert(plan.has_data);
+    assert(strcmp(plan.plan_type, "small") == 0);
+    assert(plan.five_hour.has_data);
+    assert(plan.five_hour.used_1e2 == 0);
+    assert(plan.five_hour.quota_1e2 == 200000); // 2000 AFP
+    assert(plan.five_hour.has_reset == false); // -1 = 窗口还没开始，不编钟点
+    assert(plan.daily.has_data);
+    assert(plan.weekly.used_1e2 == 349093);  // 3490.9253 → 3490.93
+    assert(plan.weekly.quota_1e2 == 700000);
+    assert(plan.monthly.used_1e2 == 1321432); // 13214.3239 → 13214.32
+    assert(plan.monthly.quota_1e2 == 2000000);
+}
+
 // 窗口存在但字段坏了不能"当作缺失"：那会把坏报文显示成一张空卡片。
 static void test_plan_present_window_with_bad_field_fails(void) {
     static const char MISSING_QUOTA[] =
@@ -480,6 +508,7 @@ int main(void) {
     test_call_build_rejects_missing_or_bad_credentials();
     test_plan_parses_the_documented_payload();
     test_plan_missing_windows_are_tolerated();
+    test_plan_negative_reset_sentinel_means_no_clock();
     test_plan_present_window_with_bad_field_fails();
     test_plan_requires_a_valid_plan_type();
     test_plan_afp_strings_are_strict();

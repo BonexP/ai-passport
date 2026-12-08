@@ -354,20 +354,25 @@ static bool parse_window(const char *json, const char *name, volc_window_t *out)
     out->used_1e2 = used_1e2;
 
     // ResetTime 为整数毫秒；缺失时页面不显示钟点，但它不影响额度数字。
+    // 线上实测：窗口尚未启用时服务端发 SubscribeTime/ResetTime = -1，这是
+    // "没有重置时间"的哨兵值，不是坏报文——额度仍应显示，只是不显示钟点。
     if (json_field_exists(json, reset_path)) {
         double reset_ms = 0;
         if (!json_field_number(json, reset_path, &reset_ms)) {
             return false; // 给了这个键却不是数字（例如字符串）
         }
-        if (!(reset_ms > 0.0) || reset_ms >= (double)VOLC_RESET_EPOCH_MS_MAX) {
+        if (reset_ms <= 0.0) {
+            out->has_reset = false; // -1/0：窗口还没开始，下一轮照常画额度
+        } else if (reset_ms >= (double)VOLC_RESET_EPOCH_MS_MAX) {
             return false;
+        } else {
+            const int64_t reset = (int64_t)reset_ms;
+            if ((double)reset != reset_ms) {
+                return false; // 毫秒时间戳必须是整数（double 在 2^53 内可精确表示）
+            }
+            out->has_reset = true;
+            out->reset_epoch_ms = reset;
         }
-        const int64_t reset = (int64_t)reset_ms;
-        if ((double)reset != reset_ms) {
-            return false; // 毫秒时间戳必须是整数（double 在 2^53 内可精确表示）
-        }
-        out->has_reset = true;
-        out->reset_epoch_ms = reset;
     }
     return true;
 }
