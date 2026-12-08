@@ -31,12 +31,12 @@
 
 // 环形额度几何。坐标相对套餐卡片（卡片在屏上位于 16,74，尺寸 208x108）。
 // 环放左侧，右侧留给标题与 5h/Week/Month 三行文字。
-#define VOLC_RING_X      8
+#define VOLC_RING_X      6
 #define VOLC_RING_Y      30
 #define VOLC_RING_SIZE   54
 #define VOLC_RING_WIDTH  5
-#define VOLC_TEXT_X      72
-#define VOLC_TEXT_W      128
+#define VOLC_TEXT_X      66
+#define VOLC_TEXT_W      138
 // 环中心文字每 3 秒在 5h / Week / Month 之间轮换，弧线跟着同一个窗口。
 #define VOLC_RING_EVERY  3u
 

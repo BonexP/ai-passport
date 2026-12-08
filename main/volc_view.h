@@ -57,7 +57,8 @@ typedef enum {
     VOLC_PLAN_LINE_WEEK,
     VOLC_PLAN_LINE_MONTH,
 } volc_plan_line_t;
-// "5h 12.5 / 50.0 AFP" / "Week 150.0 / 500.0" / "Month 850.5 / 2000.0"
+// "5h 12.5 / 50.0 AFP" / "Wk 150.0/500.0" / "Mo 850.5/2000.0"
+// 周/月行压缩标签和空格，适配 240x320 套餐卡右侧文本列。
 bool volc_view_plan_line(const plan_state_t *plan, volc_plan_line_t line, char *buf, size_t cap);
 // "reset 18:00"。ResetTime 缺失、越界或时:分为非法值时返回 false，不编一个钟点。
 bool volc_view_plan_reset(const plan_state_t *plan, char *buf, size_t cap);

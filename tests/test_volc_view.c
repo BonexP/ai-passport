@@ -132,13 +132,31 @@ static void test_plan_header_and_lines(void) {
     assert(strcmp(buf, "5h 12.5 / 50.0 AFP") == 0);
 
     assert(volc_view_plan_line(&plan, VOLC_PLAN_LINE_WEEK, buf, sizeof buf));
-    assert(strcmp(buf, "Week 150.0 / 500.0") == 0);
+    assert(strcmp(buf, "Wk 150.0/500.0") == 0);
 
     assert(volc_view_plan_line(&plan, VOLC_PLAN_LINE_MONTH, buf, sizeof buf));
-    assert(strcmp(buf, "Month 850.5 / 2000.0") == 0);
+    assert(strcmp(buf, "Mo 850.5/2000.0") == 0);
 
     assert(volc_view_plan_reset(&plan, buf, sizeof buf));
     assert(strcmp(buf, "reset 09:00") == 0);
+}
+
+// 卡片右列只有 138 px：Week/Month 行用短标签且不空格，数值不变、长度受控。
+static void test_long_week_month_plan_lines_are_compact(void) {
+    plan_state_t plan = full_plan();
+    plan.weekly.used_1e2 = 999999;
+    plan.weekly.quota_1e2 = 1000000;
+    plan.monthly.used_1e2 = 123456;
+    plan.monthly.quota_1e2 = 987654;
+
+    char buf[64];
+    assert(volc_view_plan_line(&plan, VOLC_PLAN_LINE_WEEK, buf, sizeof buf));
+    assert(strcmp(buf, "Wk 9999.99/10000.00") == 0);
+    assert(strlen(buf) <= 19);
+
+    assert(volc_view_plan_line(&plan, VOLC_PLAN_LINE_MONTH, buf, sizeof buf));
+    assert(strcmp(buf, "Mo 1234.56/9876.54") == 0);
+    assert(strlen(buf) <= 19);
 }
 
 // 缺失的窗口必须隐藏整行，不能显示成 0：报文没给就是不知道。
@@ -193,6 +211,7 @@ static void test_plan_permille_contract(void) {
 }
 
 // 环中心文字把百分比与该窗口标签关联到弧线；缺失窗口不出字。
+// 5h/Week/Month 的整字百分比、超额封顶、零额度和缺失数据都在这里守 contract。
 static void test_plan_ring_caption(void) {
     plan_state_t plan = full_plan();
     char buf[24];
@@ -334,6 +353,7 @@ int main(void) {
     test_every_state_has_the_documented_message();
     test_status_message_covers_every_failure_status();
     test_plan_header_and_lines();
+    test_long_week_month_plan_lines_are_compact();
     test_missing_plan_windows_hide_their_lines();
     test_plan_permille_contract();
     test_plan_ring_caption();
