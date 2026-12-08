@@ -47,7 +47,7 @@
 | --- | --- |
 | 使用设备、体验官方玩法 | [快速上手](https://ai-passport.folotoy.cn/guides/getting-started/) · [官方玩法](https://ai-passport.folotoy.cn/plays/) |
 | 让 AI 开发自定义应用 | [Agent 规范](/AGENTS.zh_CN.md) · [AI 开发指南](/docs/development/ai-guide.zh_CN.md) · [必需技能](/skills/README.zh_CN.md) |
-| 准备环境、编译固件 | [环境准备](/docs/development/engineering/environment-setup.zh_CN.md) · [构建与测试](/docs/development/engineering/build-and-test.zh_CN.md) |
+| 准备环境、编译固件 | [环境准备](/docs/development/engineering/environment-setup.zh_CN.md) · [构建与测试](/docs/development/engineering/build-and-test.zh_CN.md) · [手动编译与烧录](/docs/development/engineering/manual-build-and-flash.zh_CN.md) |
 | 了解硬件、参与贡献 | [硬件指南](/docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.zh_CN.md) · [贡献指南](/.github/CONTRIBUTING.zh_CN.md) |
 
 > [!IMPORTANT]
@@ -203,6 +203,7 @@ LICENSE                  仓库许可证
 | [硬件资料](/docs/hardware-design/README.zh_CN.md) | 板卡事实、接口边界、验收清单与排障 |
 | [中文字体](/docs/development/engineering/lvgl-chinese-fonts.zh_CN.md) | 字形覆盖、控件字体选择，以及中文空白排查 |
 | [Wi-Fi 配网](/docs/development/engineering/wifi-provisioning.zh_CN.md) | 本仓库的 SoftAP 配网实现（入口、超时、HTTP 边界、验收），附上游蓝牙配网参考 |
+| [手动编译与烧录](/docs/development/engineering/manual-build-and-flash.zh_CN.md) | 面向人的速查：前置条件、编译、校验、烧录方式与日志监视 |
 | [社区作品与经验](/docs/reference/README.zh_CN.md) | `docs/reference/<username>/` 下的应用档案和可复用知识 |
 | [参与贡献](/docs/contribution/README.zh_CN.md) | 文档、提交与 Pull Request 约定 |
 | [品牌素材](/docs/brand/README.zh_CN.md) | 产品视觉参考与[品牌说明](/docs/brand/brand-and-product.zh_CN.md) |
