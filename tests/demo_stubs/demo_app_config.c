@@ -30,13 +30,13 @@ size_t app_config_wifi_count(void) { return 0; }
 const app_config_wifi_t *app_config_wifi_table(void) { return NULL; }
 
 static const app_config_quote_t s_default_quotes[] = {
-    {.symbol = "930713", .label = "CSI AI"},
+    {.symbol = "930713", .label = "SSE IDX"},
     {.symbol = "159819", .label = "AI ETF"},
     {.symbol = "QQQ", .label = "NASDAQ 100"},
     {.symbol = "SPY", .label = "S&P 500"},
     {.symbol = "NVDA", .label = "NVIDIA"},
     {.symbol = "TSLA", .label = "TESLA"},
-    {.symbol = "XAU", .label = "GOLD"},
+    {.symbol = "XAU", .label = "GLD ETF"},
     {.symbol = "MU", .label = "MICRON"},
 };
 
