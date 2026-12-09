@@ -13,7 +13,8 @@
 //   [31] 涨跌额 [32] 涨跌幅 [33] 最高  [34] 最低
 //   [37] 成交额（A股/ETF 单位为万元，美股为美元；量纲不同，view 层按市场分别标注）
 // 伦敦金 hf_XAU 是另一套逗号分隔格式，本模块只解析 qt.gtimg.cn 的 `~` 格式，
-// 黄金标的在映射层改用可解析的代码；若接口返回无法识别的格式则判解析失败。
+// 因此 XAU 在映射层退到可解析的黄金 ETF（usGLD），显示标签也用 "GLD ETF" 与之对应。
+// 若接口返回无法识别的格式则判解析失败。
 //
 // 所有函数不 include ESP-IDF / LVGL，可在主机上用抓到的真实报文测试。
 #pragma once
@@ -26,7 +27,7 @@
 #define QUOTE_URL_MAX       256
 #define QUOTE_BODY_MAX      4096
 #define QUOTE_SYMBOL_MAX    24   // 单个标的代码，如 "sh600519" / "usNVDA"
-#define QUOTE_LABEL_MAX     24   // 显示名（ASCII），如 "NVDA" / "CSI AI"
+#define QUOTE_LABEL_MAX     24   // 显示名（ASCII），如 "NVDA" / "SSE IDX"
 #define QUOTE_COUNT_MAX     8    // 自选表上限，与 app_config 一致
 
 // 一次取数的结局（放在记录旁边，供 view 层翻译成人话）。
@@ -61,9 +62,10 @@ typedef struct {
     quote_item_t  items[QUOTE_COUNT_MAX];
 } quote_state_t;
 
-// 把 app_config 的 symbol 映射成接口代码。输入形如 "930713"/"NVDA"/"XAU"，
-// 输出形如 "sh930713"? —— 注意：默认表里的中证 AI 指数 930713 与现货黄金 XAU
-// 在腾讯接口没有可用的 `~` 格式代码，映射层对它们返回 false，调用方跳过该标的。
+// 把 app_config 的 symbol 映射成接口代码。输入形如 "930713"/"NVDA"/"XAU"：
+// 6 位 A 股数字加 sh/sz 前缀，字母代码加 us 前缀；默认表里的 930713 与 XAU
+// 在腾讯接口没有可用的 `~` 格式代码，映射层退到 sh000001（上证指数）与 usGLD
+// （黄金 ETF），label 也分别用 "SSE IDX" / "GLD ETF" 与之对应，避免显示与请求不符。
 // 返回 true 表示写入 out（已 NUL 结尾）；cap 不足返回 false。
 bool quote_symbol_to_code(const char *symbol, char *out, size_t cap);
 

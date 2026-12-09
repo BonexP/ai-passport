@@ -148,7 +148,9 @@ exponential backoff from 30 seconds up to 5 minutes after a failure.
 
 ### 4.3 Stock quotes: feasible, data volume is the constraint
 
-Watchlist: CSI AI Index, AI ETF, Nasdaq 100, S&P 500, NVIDIA, Tesla, spot gold, Micron.
+Watchlist: SSE Composite Index (labelled `SSE IDX`), AI ETF, Nasdaq 100, S&P 500, NVIDIA,
+Tesla, SPDR Gold ETF (labelled `GLD ETF`), Micron. The two fallback entries are labelled after
+the instrument actually requested, so the on-screen label always matches the payload.
 
 Data source settled on 2026-11-17: **Tencent quotes** at
 `https://qt.gtimg.cn/q=<code1>,<code2>,...`, one GET carrying a comma-separated code list.
@@ -160,13 +162,14 @@ Evidence, measured against the live endpoint:
   `v_sh000001="1~name~code~price~..."`. Roughly 0.4 KB per symbol, so eight symbols are
   about 3 KB and fit a static buffer with room to spare.
 - Names in the payload are GBK Chinese and never enter the display buffer. The page uses
-  the ASCII label from `app_config` (for example `NVDA` or `CSI AI`), which avoids both
+  the ASCII label from `app_config` (for example `NVDA` or `SSE IDX`), which avoids both
   encoding conversion and the missing-CJK-glyph problem of the default Montserrat font.
 - Symbol mapping: six-digit A-share codes take an `sh` or `sz` prefix; US letter codes take
   a `us` prefix. Two watchlist entries have no usable payload in this format at Tencent, so
-  they fall back: `930713` (CSI AI Index) has no `~`-formatted data and falls back to
-  `sh000001` (SSE Composite Index) as a broad-market reference, while `XAU` (London gold is
-  comma-delimited) falls back to `usGLD` (a gold ETF).
+  they fall back, and their labels name the fallback instrument rather than the original
+  target: `930713` (CSI AI Index) has no `~`-formatted data and falls back to `sh000001`
+  (SSE Composite Index, labelled `SSE IDX`), while `XAU` (London gold is comma-delimited)
+  falls back to `usGLD` (SPDR Gold ETF, labelled `GLD ETF`).
 - Field indices are 0-based, taken from measurement: `[3]` current price, `[31]` change
   amount, `[32]` change percent, `[37]` turnover (in 10k CNY for A-shares and ETFs, in USD
   for US equities).
