@@ -42,13 +42,13 @@ static const app_config_wifi_t s_wifi[] = {APP_CONFIG_WIFI};
 // 避免 -Wunused-variable。
 #ifndef APP_CONFIG_QUOTES
 static const app_config_quote_t s_default_quotes[] = {
-    {.symbol = "930713", .label = "CSI AI"},
+    {.symbol = "930713", .label = "SSE IDX"},
     {.symbol = "159819", .label = "AI ETF"},
     {.symbol = "QQQ", .label = "NASDAQ 100"},
     {.symbol = "SPY", .label = "S&P 500"},
     {.symbol = "NVDA", .label = "NVIDIA"},
     {.symbol = "TSLA", .label = "TESLA"},
-    {.symbol = "XAU", .label = "GOLD"},
+    {.symbol = "XAU", .label = "GLD ETF"},
     {.symbol = "MU", .label = "MICRON"},
 };
 #define APP_CONFIG_QUOTE_TABLE s_default_quotes

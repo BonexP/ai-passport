@@ -316,8 +316,8 @@ static void publish_quote_status(quote_status_t status) {
 // 取一次行情。返回 true 表示已成功解析并发布，调度据此清零退避。
 //
 // 自选表来自 app_config（8 个默认标的，或本地头文件的自定义表）。逐个映射成
-// 腾讯接口代码；映射失败的标的（默认值里的 930713/XAU 会被映射到近似标的，
-// 一般都能成功）会被跳过。一个标的都没映射成功时不开 socket，直接判坏报文。
+// 腾讯接口代码；默认值里的 930713/XAU 会被映射到 sh000001/usGLD（近似标的），
+// 显示标签已与之对应。映射失败的标的会被跳过；一个都没成功时不开 socket。
 static bool fetch_quote_once(void) {
     const size_t count = app_config_quote_count();
     const app_config_quote_t *table = app_config_quote_table();

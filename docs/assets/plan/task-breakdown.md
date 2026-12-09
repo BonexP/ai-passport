@@ -95,7 +95,7 @@ path nor the new provisioning fields have been measured on hardware.
 
 | ID | Task | State | Acceptance |
 | --- | --- | --- | --- |
-| P3.1 | Watchlist record: eight symbols with display names | **implemented, host-tested** | Host test for ordering and label handling; names use ASCII labels from `app_config`, so GBK payload names never enter the display buffer |
+| P3.1 | Watchlist record: eight symbols with display names | **implemented, host-tested** | Host test for ordering and label handling; names use ASCII labels from `app_config`, so GBK payload names never enter the display buffer; the two fallback entries are labelled `SSE IDX` / `GLD ETF` to match what is actually requested |
 | P3.2 | Quote provider decision, recorded with evidence | **implemented, host-tested (settled 2026-11-17)** | Tencent quotes (`https://qt.gtimg.cn/q=`), keyless, HTTPS 200; GBK `~`-delimited text about 3 KB for eight symbols; field indices `[3]`/`[31]`/`[32]`/`[37]`; `930713` falls back to `sh000001`, `XAU` falls back to `usGLD`. Evidence in `project-plan.md` section 4.3 |
 | P3.3 | Quote parser and data model | **implemented, host-tested** | Host tests against captured payloads, including malformed input; maps the delimited body into a bounded static record, no JSON |
 | P3.4 | Polling scheduler: interval polling while the page is visible, failure backoff; session gating deferred to P4 | **in progress, pending integration** | 60-second interval (shorter than the weather page's 10 minutes), visible-only fetching; backoff and visibility covered by host tests (`net_schedule` already does) |

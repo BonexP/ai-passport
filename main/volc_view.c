@@ -137,10 +137,13 @@ bool volc_view_plan_line(const plan_state_t *plan, volc_plan_line_t line, char *
     }
 
     int written;
+    // 卡片右侧是 138 px 的文本列；"Month 850.5 / 2000.0" 在 14px 字号下粗估约
+    // 136 px，接近列宽上界。周/月窗口只压缩标签与空格，数值原样保留。
     if (line == VOLC_PLAN_LINE_FIVE_HOUR) {
         written = snprintf(buf, cap, "%s %s / %s AFP", label, used, quota);
     } else {
-        written = snprintf(buf, cap, "%s %s / %s", label, used, quota);
+        const char *compact_label = line == VOLC_PLAN_LINE_WEEK ? "Wk" : "Mo";
+        written = snprintf(buf, cap, "%s %s/%s", compact_label, used, quota);
     }
     if (written < 0 || (size_t)written >= cap) {
         buf[0] = '\0';
@@ -210,6 +213,10 @@ int volc_view_plan_permille_for(const plan_state_t *plan, volc_plan_line_t line)
 
 int volc_view_plan_permille(const plan_state_t *plan) {
     return volc_view_plan_permille_for(plan, VOLC_PLAN_LINE_FIVE_HOUR);
+}
+
+bool volc_view_plan_ring_has_ratio(int permille) {
+    return permille >= 0;
 }
 
 bool volc_view_plan_ring_caption(const plan_state_t *plan, volc_plan_line_t line, char *buf,

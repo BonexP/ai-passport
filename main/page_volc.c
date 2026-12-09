@@ -31,12 +31,12 @@
 
 // 环形额度几何。坐标相对套餐卡片（卡片在屏上位于 16,74，尺寸 208x108）。
 // 环放左侧，右侧留给标题与 5h/Week/Month 三行文字。
-#define VOLC_RING_X      8
+#define VOLC_RING_X      6
 #define VOLC_RING_Y      30
 #define VOLC_RING_SIZE   54
 #define VOLC_RING_WIDTH  5
-#define VOLC_TEXT_X      72
-#define VOLC_TEXT_W      128
+#define VOLC_TEXT_X      66
+#define VOLC_TEXT_W      138
 // 环中心文字每 3 秒在 5h / Week / Month 之间轮换，弧线跟着同一个窗口。
 #define VOLC_RING_EVERY  3u
 
@@ -90,9 +90,12 @@ static void render_ring(const plan_state_t *plan) {
     char buf[24];
     const bool ok = volc_view_plan_ring_caption(plan, line, buf, sizeof buf);
 
-    show(s_ring, permille > 0);
+    // permille 0 是"已用 0%"，不是"没有数据"：弧仍要显示成空环；
+    // 只有 -1（窗口缺失/额度无效）才藏起来。
+    const bool has_ratio = volc_view_plan_ring_has_ratio(permille);
+    show(s_ring, has_ratio);
     show(s_ring_caption, ok);
-    if (permille > 0) {
+    if (has_ratio) {
         // 整圈 360° 对应 1000‰，从 3 点方向顺时针填充（LVGL 角度 90° 在正下方）。
         // 满额时钳到 359°：LVGL 把 360° 归一化成 0°，直接与起点重合会画成空弧。
         int end = (permille * 360) / 1000;

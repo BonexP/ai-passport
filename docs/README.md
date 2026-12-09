@@ -48,7 +48,7 @@ it anything—from a pocket companion to something no one has imagined yet.
 | --- | --- |
 | Use the device or try an official play | [Getting started](https://ai-passport.folotoy.cn/guides/getting-started/) · [Official plays](https://ai-passport.folotoy.cn/plays/) |
 | Build a custom application with AI | [Agent instructions](/AGENTS.md) · [AI development guide](/docs/development/ai-guide.md) · [Required skills](/skills/README.md) |
-| Prepare my environment and build firmware | [Environment setup](/docs/development/engineering/environment-setup.md) · [Build and test](/docs/development/engineering/build-and-test.md) |
+| Prepare my environment and build firmware | [Environment setup](/docs/development/engineering/environment-setup.md) · [Build and test](/docs/development/engineering/build-and-test.md) · [Manual build and flash](/docs/development/engineering/manual-build-and-flash.md) |
 | Explore the board or contribute | [Hardware guide](/docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.md) · [Contributing](/.github/CONTRIBUTING.md) |
 
 > [!IMPORTANT]
@@ -209,6 +209,7 @@ provide reference material. Choose the entry that matches your task.
 | [Hardware](/docs/hardware-design/README.md) | Board facts, interface boundaries, acceptance checklists, and troubleshooting |
 | [Chinese fonts](/docs/development/engineering/lvgl-chinese-fonts.md) | Glyph coverage, widget font selection, and blank-text troubleshooting |
 | [Wi-Fi provisioning](/docs/development/engineering/wifi-provisioning.md) | This firmware's SoftAP provisioning (entry, timeout, HTTP boundaries, acceptance), plus the upstream Bluetooth reference |
+| [Manual build and flash](/docs/development/engineering/manual-build-and-flash.md) | Human-oriented quickstart: prerequisites, build, verify, flash options, and monitor |
 | [Community projects and experience](/docs/reference/README.md) | Playbooks and reusable knowledge under `docs/reference/<username>/` |
 | [Contributing](/docs/contribution/README.md) | Documentation, commits, and pull-request conventions |
 | [Brand assets](/docs/brand/README.md) | Product visual references and [brand language](/docs/brand/brand-and-product.md) |
