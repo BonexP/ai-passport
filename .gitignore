@@ -5,6 +5,10 @@ managed_components/
 .vscode/
 .idea/
 
+# Python bytecode from the host-test and repository-check scripts.
+__pycache__/
+*.pyc
+
 # Per-machine compile-time configuration: Wi-Fi presets (with locations) and the
 # quote watchlist. The entry must exist before the file is ever created: once a
 # path is in the index, `git ls-files --cached` keeps scanning it and a later
