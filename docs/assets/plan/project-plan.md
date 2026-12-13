@@ -177,6 +177,16 @@ Evidence, measured against the live endpoint:
 Display: a 240x320 portrait screen fits eight rows of
 label / price / change percent / change amount / turnover.
 
+Change indication (planned): colour and arrow follow the region of each instrument, so colour
+alone also tells a domestic listing from an international one. Chinese listings (`sh`/`sz`
+codes) keep the mainland convention — **red for a rise, green for a fall**; international
+listings (`us` codes) use the international convention — **green for a rise, red for a fall**.
+The rise/fall marker becomes a solid (filled) up/down triangle instead of the ASCII `^`/`v`
+caret, so it reads clearly on the small screen. The region comes from the symbol prefix already
+in the watchlist, so no new field is added; this is a display-only convention and does not touch
+parsing or polling. The current build still uses one scheme for every row (red up / green down
+with an ASCII caret) until this change is implemented.
+
 Polling: every 60 seconds, shorter than the weather page's 10 minutes, and only while the
 quote page is visible. Market-hours gating (A-shares and US equities) is pure logic and must
 be host-tested, but it is deferred to P4, consistent with section 8; the current slice polls
