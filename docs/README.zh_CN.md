@@ -150,11 +150,12 @@ git switch -c feature/my-passport-app
 | 显示 | ST7789P3，240 × 320，竖屏 RGB565，SPI2 40 MHz；LEDC 背光 | `bsp_display_*`、`bsp_lvgl_*` | ESP32-C3 无 PSRAM；当前为小型单 DMA 缓冲；BSP 未暴露 LCD MISO、触摸或 TE 接口 |
 | 输入 | `UP` / `DOWN` / `OK` 三键，共用 GPIO0 的 ADC 电阻分压 | `bsp_button_init()`、`bsp_button_read_mv()` | 回调运行在 button 组件任务中，不能阻塞；不能再创建第二个 ADC1 unit |
 | 音频 | ES8311，I2S0 全双工 PCM，支持播放、麦克风录音及软件休眠/恢复 | `bsp_audio_*` | PCM 读写为阻塞调用，应放工作任务；codec 休眠前必须停止 PCM I/O；格式切换必须保留 BSP 内的 close/open 流程 |
+| 体感 | Motion 版的 QMI8658A 加速度计与陀螺仪 | [`bsp_motion_*`](../components/bsp/include/bsp_motion.h) | 由一个工作任务按需初始化，确认有连续新样本后再启用体感。标准版无此芯片。 |
 | 电池 | CW2017 的 SOC 与电压读取 | `bsp_battery_*` | 是可缺省能力；读数精度取决于电芯与 profile，不能等同于已标定结果 |
 | Wi-Fi | 2.4 GHz STA 联网 + SoftAP 配网 | `main/wifi_profile_service.c`、`main/wifi_provision_service.c` | 连接、保存凭据、开机遍历、网页配网；天线/射频表现与堆水位未实测 |
 | Bluetooth LE | 按需以 `FoloPassport` 名义做不可连接的 NimBLE 广播 | `main/demo_ble.c` | ESP32-C3 不支持蓝牙经典；射频范围、共存与功耗需实测 |
 | 低功耗 | 两秒浅睡眠、五秒深睡眠，以及自动空闲背光分级 | `main/demo_low_power.c`、`main/low_power_policy.c`、`main/power_owner.c` | 两种模式都强制暂停 ES8311 并回读校验；浅睡眠恢复音频，深睡眠则先暂停 CW2017、释放 I2S/共享 I2C 引脚、休眠并保持 LCD 引脚，唤醒时重启应用。睡眠只能从 demo 手动进入；唤醒源为两种模式共用的 RTC 定时器，以及深睡眠的 GPIO0（任意键）。空闲策略在 60 秒后把背光降到 40%、6 分钟后降到 0%，任意按键恢复到 100%；其状态机还建模了 6.5/8.5 分钟的浅睡/深睡阶段（仅逻辑，未在运行时接入），因此当前不会自行进入睡眠。见[低功耗设计](development/engineering/low-power-design.zh_CN.md)。 |
-| 共享总线 | ES8311 与 CW2017 共用 I2C0 | `bsp_i2c_*` | 所有设备复用 BSP 持有的总线；不能为扫描或新设备再创建同端口总线 |
+| 共享总线 | ES8311、CW2017 与可选的 QMI8658A 共用 I2C0 | `bsp_i2c_*` | 所有设备复用 BSP 持有的总线；不能为扫描或新设备再创建同端口总线 |
 | 日志与烧录 | ESP32-C3 原生 USB Serial/JTAG | ESP-IDF console | GPIO18/19 保留给 USB；UART0 默认 TX GPIO21 与背光冲突 |
 
 所有引脚、地址、面板参数和按键电压窗口只在 [`components/bsp/include/bsp_pins.h`](/components/bsp/include/bsp_pins.h) 定义。应用代码不得复制这些常量。完整引脚表、面板初始化、ADC 阈值、I2C 地址规则、音频时钟和内存说明见 [AI 硬件开发指南](/docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.zh_CN.md)。
